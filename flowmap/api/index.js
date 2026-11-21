@@ -13,6 +13,7 @@ function getApp() {
       secret: process.env.FLOWMAP_SECRET,
       openSignup: process.env.ALLOW_REGISTRATION !== 'false',
       cronSecret: process.env.CRON_SECRET || '',
+      recovery: { code: process.env.FLOWMAP_RECOVERY_CODE || '', email: process.env.FLOWMAP_RECOVERY_EMAIL || '' },
       youtubeKey: process.env.YOUTUBE_API_KEY || '',
     });
   })().catch((e) => { appPromise = null; throw e; });

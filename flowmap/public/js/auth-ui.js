@@ -15,7 +15,7 @@ export function showAuth(root, onDone) {
   root.hidden = false;
   let mode = 'login';
   let busy = false;
-  const state = { name: '', email: '', password: '', template: 'creator' };
+  const state = { name: '', email: '', password: '', template: 'creator', code: '' };
   const errBox = h('div');
   const form = h('form', { novalidate: true });
   const tabs = h('div', { class: 'auth-tabs' });
@@ -31,8 +31,9 @@ export function showAuth(root, onDone) {
     try {
       const body = mode === 'register'
         ? { name: state.name, email: state.email, password: state.password, template: state.template, today: localToday(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
+        : mode === 'recover' ? { email: state.email, code: state.code, password: state.password }
         : { email: state.email, password: state.password };
-      const r = await post(mode === 'register' ? '/api/auth/register' : '/api/auth/login', body);
+      const r = await post(mode === 'register' ? '/api/auth/register' : mode === 'recover' ? '/api/auth/recover' : '/api/auth/login', body);
       auth.token = r.token;
       root.hidden = true;
       await onDone(mode === 'register');
@@ -45,20 +46,25 @@ export function showAuth(root, onDone) {
 
   const paint = () => {
     clear(tabs).append(...['login', 'register'].map((m) => h('button', { type: 'button', class: mode === m ? 'on' : '', onclick: () => { mode = m; clear(errBox); paint(); } }, m === 'login' ? 'Sign in' : 'Create account')));
-    title.textContent = mode === 'login' ? 'Welcome back' : 'Build your living map';
-    sub.textContent = mode === 'login' ? 'Sign in to see how your success system is doing today.' : 'Track every project as a living system: money, attention and customers flowing between them.';
-    btn.textContent = mode === 'login' ? 'Sign in' : 'Create my map';
+    title.textContent = mode === 'login' ? 'Welcome back' : mode === 'recover' ? 'Choose a new password' : 'Build your living map';
+    sub.textContent = mode === 'login' ? 'Sign in to see how your success system is doing today.' : mode === 'recover' ? 'Use the recovery code you saved in your Vercel settings (FLOWMAP_RECOVERY_CODE).' : 'Track every project as a living system: money, attention and customers flowing between them.';
+    btn.textContent = mode === 'login' ? 'Sign in' : mode === 'recover' ? 'Save new password and sign in' : 'Create my map';
     clear(form).append(
       mode === 'register' ? h('div', { class: 'field' }, h('label', { for: 'a-name' }, 'Your name'), h('input', { id: 'a-name', type: 'text', autocomplete: 'name', value: state.name, oninput: (e) => { state.name = e.target.value; } })) : null,
       h('div', { class: 'field' }, h('label', { for: 'a-email' }, 'Email'), h('input', { id: 'a-email', type: 'email', autocomplete: 'email', value: state.email, oninput: (e) => { state.email = e.target.value; } })),
-      h('div', { class: 'field' }, h('label', { for: 'a-pass' }, mode === 'register' ? 'Password (8+ characters)' : 'Password'),
-        h('input', { id: 'a-pass', type: 'password', autocomplete: mode === 'register' ? 'new-password' : 'current-password', value: state.password, oninput: (e) => { state.password = e.target.value; } })),
+      mode === 'recover' ? h('div', { class: 'field' }, h('label', { for: 'a-code' }, 'Recovery code'), h('input', { id: 'a-code', type: 'password', autocomplete: 'off', value: state.code, oninput: (e) => { state.code = e.target.value; } })) : null,
+      h('div', { class: 'field' }, h('label', { for: 'a-pass' }, mode === 'register' ? 'Password (8+ characters)' : mode === 'recover' ? 'New password (8+ characters)' : 'Password'),
+        h('input', { id: 'a-pass', type: 'password', autocomplete: mode !== 'login' ? 'new-password' : 'current-password', value: state.password, oninput: (e) => { state.password = e.target.value; } })),
       mode === 'register' ? h('div', { class: 'field' }, h('label', null, 'Start with'), h('div', { class: 'tpl' },
         [['creator', 'Creator empire', 'Vinei TV, Blonxin, TikTok, AI Mikeka, Domosauti, DigitalSoko and WhatsApp IPTV, preloaded with sample activity.'], ['newstart', 'New Beginning', 'Blonxin, Vinei TV, Kuni Box, AI Mikeka and Domo Sauti AI with real numbers, plus the 90-day plan board.'], ['blank', 'Blank canvas', 'Start empty and build your own map.']]
           .map(([v, t, d]) => h('label', null, h('input', { type: 'radio', name: 'tpl', value: v, checked: state.template === v, onchange: () => { state.template = v; } }), h('div', null, h('b', null, t), h('span', null, d)))))) : null,
       errBox, btn,
+      mode === 'login' && recoveryOn ? h('button', { type: 'button', class: 'auth-link', onclick: () => { mode = 'recover'; state.password = ''; clear(errBox); paint(); } }, 'Forgot password?') : null,
+      mode === 'recover' ? h('button', { type: 'button', class: 'auth-link', onclick: () => { mode = 'login'; clear(errBox); paint(); } }, '← Back to sign in') : null,
     );
   };
+  let recoveryOn = false;
+  fetch('/api/auth/recovery').then((r) => r.json()).then((d) => { recoveryOn = !!d.on; if (mode === 'login') paint(); }).catch(() => {});
   paint();
   root.append(h('div', { class: 'auth-card' }, brand(), title, sub, tabs, form));
 }

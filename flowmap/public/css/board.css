@@ -994,3 +994,4 @@ button, a, [role="button"], .bt, .tplc { touch-action: manipulation; }
 #toasts .toast:has(button) { pointer-events: auto; }
 /* dialogs never grow wider than the screen, whatever is inside (board tiles in Demo and Recently deleted) */
 .scrim { grid-template-columns: minmax(0, 1fr); }
+.auth-link { display: block; margin: 12px auto 0; border: 0; background: none; color: var(--muted); font: 600 13px var(--font); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

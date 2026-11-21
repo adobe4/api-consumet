@@ -20,6 +20,7 @@ const app = createApp({
   secret: loadSecret(DATA_DIR),
   openSignup: process.env.ALLOW_REGISTRATION !== 'false',
   cronSecret: process.env.CRON_SECRET || '',
+  recovery: { code: process.env.FLOWMAP_RECOVERY_CODE || '', email: process.env.FLOWMAP_RECOVERY_EMAIL || '' },
   youtubeKey: process.env.YOUTUBE_API_KEY || '',
 });
 

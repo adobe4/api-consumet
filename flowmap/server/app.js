@@ -15,7 +15,7 @@ import { generateBoard } from '../shared/board.js';
 const safeJson = (s) => { try { return JSON.parse(s); } catch { return {}; } };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-export function createApp({ db, secret, openSignup = true, cronSecret = '', youtubeKey = '' }) {
+export function createApp({ db, secret, openSignup = true, cronSecret = '', youtubeKey = '', recovery = {} }) {
   const authLimit = makeLimiter(12, 10 * 60 * 1000);
   const brainLimit = makeLimiter(20, 60 * 60 * 1000);
   const designLimit = makeLimiter(160, 60 * 60 * 1000); // one design session is several short steps
@@ -129,6 +129,28 @@ export function createApp({ db, secret, openSignup = true, cronSecret = '', yout
     const ok = u ? verifyPassword(password, u.pass) : (verifyPassword(password, 's1$AAAAAAAAAAAAAAAAAAAAAA$' + 'A'.repeat(86)), false);
     if (!ok) throw new HttpError(401, 'Wrong email or password');
     return { token: signToken(secret, u.id), user: publicUser(u) };
+  }, { auth: false });
+
+  // Forgotten password, without email: the owner sets FLOWMAP_RECOVERY_EMAIL and a long FLOWMAP_RECOVERY_CODE in the
+  // server's settings (Vercel → Environment Variables). Whoever knows that code can set a new password for that one
+  // account only. Off unless both are set; the code must be 16+ characters.
+  const recoverLimit = makeLimiter(5, 60 * 60 * 1000);
+  const recoveryOn = () => String(recovery.code || '').length >= 16 && String(recovery.email || '').includes('@');
+  route('GET', '/api/auth/recovery', () => ({ on: recoveryOn() }), { auth: false });
+  route('POST', '/api/auth/recover', async ({ body, req }) => {
+    if (!recoveryOn()) throw new HttpError(404, 'Password recovery is not set up on this server');
+    if (!recoverLimit(`recover:${clientIp(req)}`)) throw new HttpError(429, 'Too many attempts, wait an hour');
+    const email = String(body.email || '').trim().toLowerCase();
+    const given = crypto.createHash('sha256').update(String(body.code || '')).digest();
+    const want = crypto.createHash('sha256').update(String(recovery.code)).digest();
+    const codeOk = crypto.timingSafeEqual(given, want);
+    if (!codeOk || email !== String(recovery.email).trim().toLowerCase()) throw new HttpError(403, 'That email and recovery code do not match');
+    const next = String(body.password || '');
+    if (next.length < 8 || next.length > 200) throw new HttpError(400, 'New password must be at least 8 characters');
+    const u = await db.get('SELECT * FROM users WHERE email = ?', email);
+    if (!u) throw new HttpError(404, 'No account has that email');
+    await db.run('UPDATE users SET pass = ? WHERE id = ?', hashPassword(next), u.id);
+    return { token: signToken(secret, u.id), user: publicUser(await db.get('SELECT * FROM users WHERE id = ?', u.id)) };
   }, { auth: false });
 
   route('GET', '/api/me', ({ user }) => ({ user: publicUser(user) }));
