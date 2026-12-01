@@ -16,7 +16,11 @@ async function start() {
   } catch { return fail('Could not reach FlowMap.'); }
   msg.remove();
   const board = { ...out.board, version: out.board.version || 0 };
-  const player = openVideoPlayer({ board, video: out.video, share: { studio: key }, studio: true, onClose: () => {} });
+  // a recorder may try another background without changing the video: &floor=grid&theme=dark&color=charcoal
+  const q = new URLSearchParams(location.search), look = {};
+  for (const k of ['floor', 'theme', 'color']) if (q.get(k)) look[k] = q.get(k);
+  const video = Object.keys(look).length ? { ...out.video, background: { ...(out.video.background || {}), ...look } } : out.video;
+  const player = openVideoPlayer({ board, video, share: { studio: key }, studio: true, onClose: () => {} });
   window.flowmapStudio = player.studio;
   player.studio.ready.then(() => document.documentElement.classList.add('studio-ready'));
 }

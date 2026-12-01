@@ -23,7 +23,7 @@ import { cellValue, TABLE_TEMPLATES, TEMPLATE_LABEL, COL_TYPES, COL_LABEL, STAT_
 import { STAT_VIEWS, invoiceBody, invoiceText, nounOf, fmtCell } from './biz-ui.js';
 import { openShareDialog } from './share.js';
 import { openModal } from '../ui-common.js';
-import { autoVideo } from '/shared/video.js';
+import { autoVideo, BACKGROUND_COLORS } from '/shared/video.js';
 
 const COLORS = ['', ...PALETTE];
 const ICON_STICKERS = ['arrow-right', 'arrow-left', 'arrow-up', 'arrow-down', 'arrow-up-right', 'mouse-pointer-click', 'pointer', 'check', 'x', 'circle-check', 'circle-x', 'star', 'flame', 'rocket', 'lightbulb', 'target', 'zap', 'trophy', 'crown', 'heart', 'thumbs-up', 'party-popper', 'sparkles', 'badge-check', 'circle-alert', 'circle-question-mark', 'info', 'trending-up', 'trending-down', 'banknote', 'clock', 'pin', 'flag', 'megaphone', 'bell', 'gift', 'eye', 'hand'].map((n) => `i:${n}`);
@@ -2388,6 +2388,23 @@ export function createEditor(host, { board, share = null, onBack, onRenamed, pla
       save(); notify('🎙 Audio added. It plays with the video and is recorded with it.', 'good'); videoPop(btn);
     } catch (e) { notify(e.message, 'error'); }
   }
+  // a video's background: the floor pattern, light or dark, and a warm colour (or the board's own look)
+  function videoLook(v, btn) {
+    const set = (patch) => {
+      const cur = { ...(v.background || {}), ...patch };
+      for (const k of Object.keys(cur)) if (!cur[k]) delete cur[k];
+      data.videos = (data.videos || []).map((x) => (x.id === v.id ? { ...x, background: Object.keys(cur).length ? cur : undefined } : x));
+      v = data.videos.find((x) => x.id === v.id); save();
+    };
+    const b = v.background || {};
+    openPop({ anchor: btn, title: `🎨 ${v.title}`, width: 340, body: h('div', { class: 'vpop' },
+      segRow('Floor', [['', 'Board'], ['dots', 'Dots'], ['grid', 'Grid'], ['plain', 'Plain']], b.floor || '', (x) => set({ floor: x })),
+      segRow('Look', [['', 'Device'], ['light', 'Light'], ['dark', 'Dark']], b.theme || '', (x) => set({ theme: x })),
+      swatchRow('Colour', ['', ...Object.values(BACKGROUND_COLORS)], b.color || '', (x) => set({ color: x })),
+      h('div', { class: 'vmake' },
+        h('button', { type: 'button', class: 'btn sm primary', onclick: () => playVideo(v.id) }, '▶ Watch it'),
+        h('button', { type: 'button', class: 'btn sm', onclick: () => videoPop(btn) }, '← Videos'))) });
+  }
   function videoPop(btn) {
     const vids = data.videos || [];
     const secs = (v) => Math.round(v.scenes.reduce((t, s) => t + Math.max(1.6, s.say.split(/\s+/).length / 2.6) + (s.hold || 0), 0));
@@ -2395,6 +2412,7 @@ export function createEditor(host, { board, share = null, onBack, onRenamed, pla
       vids.length ? h('div', { class: 'vlist' }, vids.map((v) => h('div', { class: 'vrow' },
         h('button', { type: 'button', class: 'vplay', title: 'Play', onclick: () => playVideo(v.id) }, '▶'),
         h('div', { class: 'vmeta' }, h('b', null, v.title), h('small', null, `${v.style} · ${v.format} · ${v.timeline ? `timeline · ${Math.round(v.duration || v.audio?.seconds || (v.timeline.at(-1).t + 2))} s` : `${v.scenes.length} scenes · ~${secs(v)} s`}${v.audio ? ' · 🎙 audio' : ''}`)),
+        readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: 'Background: floor, light or dark, colour', onclick: () => videoLook(v, btn) }, '🎨'),
         readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: v.audio ? `Audio: ${v.audio.name || 'voice'}. Tap to remove it` : 'Add audio: your voice recording or an MP3 (up to 2.2 MB)', onclick: () => videoAudio(v, btn) }, v.audio ? '🔇' : '🎙'),
         readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: 'Delete this video', onclick: async () => {
           if (!(await confirmDialog({ title: `Delete “${v.title}”?`, message: 'The video script is removed. The board stays as it is.', confirm: 'Delete', danger: true }))) return;
