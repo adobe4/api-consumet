@@ -4,13 +4,14 @@
 // browser (the player), so both read and check scripts the same way.
 
 export const VIDEO_FORMATS = ['16:9', '9:16', '1:1'];
-export const VIDEO_STYLES = ['explainer', 'documentary', 'tutorial', 'reel'];
+// yapper: a TikTok talker pointing at a phone screen — no captions, a big finger, scrolling from screen to screen
+export const VIDEO_STYLES = ['explainer', 'documentary', 'tutorial', 'reel', 'yapper'];
 export const HAND_KINDS = ['hand', 'cursor', 'pen', 'custom', 'none'];
 export const HAND_SKINS = ['light', 'medium', 'tan', 'brown', 'dark'];
 export const CAPTIONS = ['off', 'line', 'words'];
-export const CAMERA_MOVES = ['glide', 'cut', 'drift'];
+export const CAMERA_MOVES = ['glide', 'cut', 'drift', 'scroll'];
 // what the hand (or the video) can do inside a scene
-export const STEP_KINDS = ['point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
+export const STEP_KINDS = ['scroll', 'point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
   'highlight', 'zoom', 'reveal', 'hide', 'pause', 'hand-off', 'hand-on'];
 export const VIDEO_LIMITS = { videos: 20, scenes: 80, steps: 30, say: 1500, size: 250_000 };
 
@@ -53,7 +54,7 @@ function cleanScene(raw, i) {
   if (targets.length) camera.target = targets;
   if (cam.target === 'all' || cam.target === 'board') camera.all = true;
   if (Number.isFinite(cam.zoom)) camera.zoom = num(cam.zoom, 1, 0.2, 6);
-  camera.move = pick(cam.move, CAMERA_MOVES, 'glide');
+  camera.move = pick(cam.move, CAMERA_MOVES, '');
   return {
     id: idOk(s.id) ? s.id : `s${i + 1}`,
     say: str(s.say, VIDEO_LIMITS.say).trim(),
@@ -71,15 +72,18 @@ export function sanitizeVideo(raw) {
   const v = obj(raw);
   const voice = obj(v.voice), hand = obj(v.hand);
   const style = pick(v.style, VIDEO_STYLES, 'explainer');
-  const format = pick(v.format, VIDEO_FORMATS, style === 'reel' ? '9:16' : '16:9');
+  const tall = style === 'reel' || style === 'yapper';
+  const format = pick(v.format, VIDEO_FORMATS, tall ? '9:16' : '16:9');
   return {
     id: idOk(v.id) ? v.id : videoId(),
     title: str(v.title, 120).trim() || 'Untitled video',
     style, format,
     voice: { on: voice.on !== false, lang: str(voice.lang, 16).trim() || 'en', rate: num(voice.rate, 1, 0.5, 2), pitch: num(voice.pitch, 1, 0.5, 2), name: str(voice.name, 80) },
-    captions: pick(v.captions, CAPTIONS, style === 'reel' ? 'words' : 'line'),
-    hand: { kind: pick(hand.kind, HAND_KINDS, style === 'documentary' ? 'none' : 'hand'), skin: pick(hand.skin, HAND_SKINS, 'brown'), size: num(hand.size, 140, 50, 320), side: hand.side === 'left' ? 'left' : 'right' },
-    scenes: (Array.isArray(v.scenes) ? v.scenes : []).slice(0, VIDEO_LIMITS.scenes).map(cleanScene),
+    captions: pick(v.captions, CAPTIONS, style === 'reel' ? 'words' : style === 'yapper' ? 'off' : 'line'),
+    hand: { kind: pick(hand.kind, HAND_KINDS, style === 'documentary' ? 'none' : 'hand'), skin: pick(hand.skin, HAND_SKINS, 'brown'), size: num(hand.size, style === 'yapper' ? 240 : 190, 60, 400), side: hand.side === 'left' ? 'left' : 'right' },
+    // a camera move left open: yapper videos scroll the screen, documentaries drift, the rest glide
+    scenes: (Array.isArray(v.scenes) ? v.scenes : []).slice(0, VIDEO_LIMITS.scenes).map(cleanScene)
+      .map((sc) => (sc.camera.move ? sc : { ...sc, camera: { ...sc.camera, move: style === 'yapper' ? 'scroll' : style === 'documentary' ? 'drift' : 'glide' } })),
     updatedAt: str(v.updatedAt, 30) || new Date().toISOString(),
   };
 }

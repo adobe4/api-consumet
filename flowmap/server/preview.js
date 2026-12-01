@@ -170,3 +170,53 @@ export async function linkPreview(raw, { youtubeKey, fetchImpl, lookup, fresh = 
   if (cache.size > 500) cache.delete(cache.keys().next().value);
   return data;
 }
+
+// ---------- images for boards (logos, screenshots, GIFs) ----------
+// Fetch a public image so a board keeps its own copy (no broken links later). A web page link gives its preview
+// picture (og:image). Redirects are checked one by one, like pages.
+const IMAGE_MIMES = /^image\/(png|jpe?g|gif|webp|svg\+xml)$/;
+export const MAX_IMAGE = 1_500_000;
+export async function fetchImage(raw, { fetchImpl = fetch, lookup, depth = 0 } = {}) {
+  let u = await safeUrl(raw, lookup);
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetchImpl(u.toString(), { redirect: 'manual', headers: { 'User-Agent': UA, Accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,text/html;q=0.5' }, signal: AbortSignal.timeout(15000) });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { u = await safeUrl(new URL(r.headers.get('location'), u).toString(), lookup); continue; }
+    if (!r.ok) throw new HttpError(400, `The image could not be downloaded (HTTP ${r.status})`);
+    const mime = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (mime === 'text/html' && depth === 0) {
+      const html = (await r.text()).slice(0, MAX_HTML);
+      const m = metaTags(html, u.toString());
+      if (!m.image) throw new HttpError(400, 'That page has no preview picture. Give a direct image link (.png, .jpg, .gif, .svg).');
+      return fetchImage(m.image, { fetchImpl, lookup, depth: 1 });
+    }
+    if (!IMAGE_MIMES.test(mime)) throw new HttpError(400, `That link is not an image (${mime || 'unknown type'})`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > MAX_IMAGE) throw new HttpError(413, 'That image is larger than 1.5 MB. Use a smaller one.');
+    const name = decodeURIComponent(u.pathname.split('/').pop() || 'image').slice(0, 100) || 'image';
+    return { mime, data: buf.toString('base64'), name, size: buf.length, url: u.toString(), ...imageSize(buf, mime) };
+  }
+  throw new HttpError(400, 'Too many redirects');
+}
+// width and height from the file header, to keep the picture's shape on the board
+export function imageSize(buf, mime) {
+  try {
+    if (mime === 'image/png' && buf.length > 24) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    if (mime === 'image/gif' && buf.length > 10) return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    if (mime === 'image/webp' && buf.length > 30 && buf.toString('ascii', 12, 16) === 'VP8X') return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+    if (mime === 'image/svg+xml') {
+      const s = buf.toString('utf8', 0, 4000);
+      const vb = s.match(/viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+      if (vb) return { width: Number(vb[1]), height: Number(vb[2]) };
+    }
+    if (/jpe?g/.test(mime)) {
+      let i = 2;
+      while (i < buf.length - 9) {
+        if (buf[i] !== 0xff) { i++; continue; }
+        const marker = buf[i + 1], len = buf.readUInt16BE(i + 2);
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+        i += 2 + len;
+      }
+    }
+  } catch { /* unknown size */ }
+  return {};
+}

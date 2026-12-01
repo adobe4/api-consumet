@@ -127,11 +127,33 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     const f = frameOf(cam);
     if (!f) return;
     if (instant || cam?.move === 'cut') { sf.flyTo(f, 0); }
+    else if (cam?.move === 'scroll') await scrollTo(f, r);
     else await camTween(f, 1000, r);
     if (!instant && cam?.move === 'drift') {
       const { W, H } = sf.size, k = f.k * 1.1, cx = (W / 2 - f.tx) / f.k, cy = (H / 2 - f.ty) / f.k;
       camTween({ k, tx: W / 2 - (cx + 20 / f.k) * k, ty: H / 2 - cy * k }, Math.max(2000, sceneMs), r); // slow push-in, not awaited
     }
+  }
+
+  // the finger presses the screen and drags it to the next thing, like scrolling a phone; a long way is a flick
+  async function scrollTo(f, r) {
+    const from = { ...sf.cam };
+    const dx = f.tx - from.tx, dy = f.ty - from.ty, L = Math.hypot(dx, dy);
+    if (L < 6 && Math.abs(f.k - from.k) < 0.01) return;
+    if (hk === 'none' || L < 6) { await camTween(f, 900, r); return; }
+    const { W, H } = sf.size;
+    const drag = Math.min(L, H * 0.5), ux = dx / L, uy = dy / L;
+    const s0 = { x: W * 0.6 - ux * drag / 2, y: H * 0.55 - uy * drag / 2 };
+    const w0 = sf.toWorld(s0.x, s0.y);
+    await handTo(w0.x, w0.y, r);
+    await tween(110, (e) => { hand.scale = 1 - 0.07 * e; hand.lift = -3 * e; }, r);
+    await tween(Math.max(650, Math.min(1300, L * 0.8)), (e, raw) => {
+      sf.flyTo({ k: from.k + (f.k - from.k) * e, tx: from.tx + dx * e, ty: from.ty + dy * e }, 0);
+      const t = Math.min(1, raw * 1.35), fe = 1 - Math.pow(1 - t, 2); // the finger leads, then lets the screen glide
+      const w = sf.toWorld(s0.x + ux * drag * fe, s0.y + uy * drag * fe);
+      hand.x = w.x; hand.y = w.y;
+    }, r);
+    await tween(140, (e) => { hand.scale = 0.93 + 0.07 * e; hand.lift = -3 * (1 - e); }, r);
   }
 
   // ---------- the hand ----------
@@ -147,7 +169,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     drawnPose = hand.pose;
     shadowEl.innerHTML = handEl.innerHTML = `<svg viewBox="0 0 ${HAND_BOX} ${HAND_BOX}" width="100%" height="100%">${handArt(hand.pose, video.hand.skin, custom)}</svg>`;
   }
-  const handPx = () => Math.max(50, video.hand.size * Math.min(1, Math.min(frame.clientWidth, frame.clientHeight) / 700) * 1.25);
+  // the hand's size follows the frame (a phone-sized frame gets a phone-sized finger)
+  const handPx = () => { const m = Math.min(frame.clientWidth, frame.clientHeight); return Math.max(60, Math.min(m * 0.62, video.hand.size * (m / 560))); };
   const offscreen = () => { const { W, H } = sf.size; const s = handPx(); return sf.toWorld(video.hand.side === 'left' ? -s : W + s * 0.6, H + s * 0.6); };
   let talking = false;
   function handLoop() {
@@ -385,6 +408,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
       case 'wave': { if (!hand.shown) { const c = sf.toWorld(sf.size.W * 0.6, sf.size.H * 0.55); await handTo(c.x, c.y, r); } await tween(200, (e) => { hand.wave = e; }, r); await sleep(st.ms ?? 1300, r); await tween(250, (e) => { hand.wave = 1 - e; }, r); break; }
       case 'highlight': { const el = E.els.get(st.target); el?.classList.add('v-glow'); await sleep(st.ms ?? 1500, r); el?.classList.remove('v-glow'); break; }
       case 'zoom': await camera({ target: [st.target], zoom: st.zoom || 1.4 }, r); break;
+      case 'scroll': { const f = frameOf({ target: [st.target] }); if (f) await scrollTo(f, r); break; }
       case 'reveal': setHidden(st.target, false, E.byId(st.target)?.anim?.in && E.byId(st.target).anim.in !== 'none' ? E.byId(st.target).anim.in : 'pop'); await sleep(450, r); break;
       case 'hide': setHidden(st.target, true); await sleep(250, r); break;
       case 'pause': await sleep(st.ms ?? 800, r); break;

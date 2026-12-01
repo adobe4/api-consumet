@@ -3,7 +3,8 @@
 // the browser with a voice, captions, camera moves and an on-screen hand that points, taps, circles, draws,
 // writes and drags things around, like a screen recording of someone explaining with their hand.
 import { HttpError } from './models.js';
-import { findBoard, createBoard, saveBoard, addInto, lintBoard, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
+import { findBoard, createBoard, saveBoard, addInto, addFile, lintBoard, itemFromSpec, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
+import { fetchImage } from './preview.js';
 import { emptyBoard, bounds } from '../shared/board.js';
 import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, VIDEO_LIMITS } from '../shared/video.js';
 
@@ -11,12 +12,12 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard()
 const APP_URL = (process.env.PUBLIC_URL || 'https://flowmap-tau.vercel.app').replace(/\/$/, '');
 const watchUrl = (boardId, videoId) => `${APP_URL}/?board=${boardId}&video=${encodeURIComponent(videoId)}`;
 
-export const VIDEO_GUIDE = `VIDEOS: make_video turns a board into a narrated video that plays inside FlowMap (voice, captions, camera moves and an on-screen hand that points, taps, circles, underlines, draws arrows, writes words, drags things and shakes while talking). Build the visuals as items in the same call (give each a ref) or use what is on the board, then write scenes: say (the voiceover, 1-3 short sentences), camera.target (refs to frame), show (refs that pop in during this scene), steps (hand actions on refs). Styles: explainer (16:9, hand points and circles, arrows between ideas), documentary (calm, camera drift across images and notes, no hand, title and subtitle on key scenes), tutorial (numbered steps, the hand taps each step, check marks when done), reel (9:16, short punchy scenes of 2-4 seconds, big text items, word-by-word captions, hand shakes and points). Lay items out for the format: for 9:16 stack things vertically in a tall column; for 16:9 go left to right. Give the owner the watch link it returns.`;
+export const VIDEO_GUIDE = `VIDEOS: make_video turns a board into a narrated video that plays inside FlowMap (voice, camera moves and an on-screen hand that points, taps, circles, underlines, draws arrows, writes words, drags things, scrolls the screen and shakes while talking). Build the visuals as items in the same call (give each a ref) or use what is on the board, then write scenes: say (the voiceover), camera.target (refs to frame), show (refs that pop in), steps (hand actions on refs). Pictures: add image items with an https url (logos, screenshots, product photos, animated GIFs; a web page link gives its preview picture), FlowMap keeps a copy; or use add_image. Styles: yapper (DEFAULT for TikTok/Reels talking videos: someone pointing at a phone screen; 9:16, no captions, big finger, the hand scrolls from screen to screen), explainer (16:9, hand points, circles, arrows between ideas), documentary (calm drift, no hand, titles), tutorial (numbered steps, taps and check marks), reel (9:16 with word-by-word captions). For yapper and reels: ONE idea per screen. Stack the screens in one tall column (each about 560 wide by 900 tall, 300+ gap between them) so the camera scrolls down to each; per screen use one big picture or logo plus 2-5 huge words (size 60-110, bold, display or round font), never sentences or paragraphs, because viewers do not pause to read. The voice does the explaining, the screen only shows the punchline. Short spoken scenes (1-2 sentences), point at or tap the thing being talked about, circle the key number. Give the owner the watch link it returns.`;
 
 const STEP_SCHEMA = {
   type: 'object',
   properties: {
-    do: { type: 'string', enum: STEP_KINDS, description: 'point: hand moves to it and points. tap: points and taps (ripple). circle / underline / box / check / cross: hand draws that mark on it with a marker. arrow: draws an arrow from target to "to". draw: hand draws "points" (fractions 0-1 of the target box when target is given, else board coordinates). write: hand writes "text" in handwriting next to the target. drag: hand grabs the target and moves it to "to" (a ref or {x,y}). shake: the hand shakes for emphasis. wave: hand waves. highlight: the target glows. zoom: camera zooms to the target ("zoom" times closer). reveal / hide: make the target appear or disappear. pause: wait "ms". hand-off / hand-on: hide or show the hand.' },
+    do: { type: 'string', enum: STEP_KINDS, description: 'scroll: the finger drags the screen to the target. point: hand moves to it and points. tap: points and taps (ripple). circle / underline / box / check / cross: hand draws that mark on it with a marker. arrow: draws an arrow from target to "to". draw: hand draws "points" (fractions 0-1 of the target box when target is given, else board coordinates). write: hand writes "text" in handwriting next to the target. drag: hand grabs the target and moves it to "to" (a ref or {x,y}). shake: the hand shakes for emphasis. wave: hand waves. highlight: the target glows. zoom: camera zooms to the target ("zoom" times closer). reveal / hide: make the target appear or disappear. pause: wait "ms". hand-off / hand-on: hide or show the hand.' },
     target: { type: 'string', description: 'Item id or ref' },
     to: { description: 'For arrow and drag: an item id/ref, or {x, y} on the board' },
     points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'For draw: [[x,y], ...]' },
@@ -34,7 +35,7 @@ const SCENE_SCHEMA = {
     say: { type: 'string', description: 'Voiceover for this scene (also the captions). Short, spoken, natural.' },
     title: { type: 'string', description: 'Optional big title on screen (intro, chapter, punchline)' },
     subtitle: { type: 'string', description: 'Optional smaller line under the title' },
-    camera: { type: 'object', properties: { target: { description: 'Item id/ref or a list of them to frame; "all" for the whole board' }, zoom: { type: 'number', description: '1 = fit; 1.4 = closer' }, move: { type: 'string', enum: CAMERA_MOVES, description: 'glide (smooth move), cut (jump), drift (slow documentary push-in)' } } },
+    camera: { type: 'object', properties: { target: { description: 'Item id/ref or a list of them to frame; "all" for the whole board' }, zoom: { type: 'number', description: '1 = fit; 1.4 = closer' }, move: { type: 'string', enum: CAMERA_MOVES, description: 'scroll (the finger drags the screen there; default for yapper), glide (smooth move), cut (jump), drift (slow documentary push-in)' } } },
     show: { type: 'array', items: { type: 'string' }, description: 'Items that pop in at the start of this scene (hidden until then)' },
     hide: { type: 'array', items: { type: 'string' }, description: 'Items that disappear at the start of this scene' },
     steps: { type: 'array', items: STEP_SCHEMA, description: `Hand and camera actions, up to ${VIDEO_LIMITS.steps}` },
@@ -44,7 +45,7 @@ const SCENE_SCHEMA = {
 };
 const LOOK_PROPS = {
   title: { type: 'string' },
-  style: { type: 'string', enum: VIDEO_STYLES },
+  style: { type: 'string', enum: VIDEO_STYLES, description: 'yapper = TikTok talker pointing at a phone screen (no captions, scrolling); explainer, documentary, tutorial, reel' },
   format: { type: 'string', enum: VIDEO_FORMATS, description: '16:9 YouTube, 9:16 reels/TikTok/Shorts, 1:1 feed' },
   voice: { type: 'object', properties: { lang: { type: 'string', description: 'Voice language, e.g. en-US, en-GB, sw (Swahili)' }, rate: { type: 'number', description: '0.5-2, 1 normal' }, pitch: { type: 'number' }, on: { type: 'boolean', description: 'false: silent with captions, for the owner to narrate' } } },
   captions: { type: 'string', enum: CAPTIONS, description: 'line (a subtitle line), words (big word-by-word, for reels), off' },
@@ -57,6 +58,20 @@ async function boardFor(db, uid, ref, create = true) {
   catch (e) { if (!create || /^\d+$/.test(String(ref ?? ''))) throw e; }
   const b = await createBoard(db, uid, { name: String(ref || 'Video').slice(0, 80), icon: '🎬' });
   return findBoard(db, uid, b.id);
+}
+// keep a copy of every linked picture on the board (logos, screenshots, GIFs), so it never breaks later, and give
+// it its real shape. A web page link becomes that page's preview picture.
+async function storeImages(db, uid, boardId, d, ids) {
+  const notes = [];
+  for (const it of d.items.filter((i) => ids.includes(i.id) && i.type === 'image' && i.data?.url && !i.data.fileId).slice(0, 12)) {
+    try {
+      const img = await fetchImage(it.data.url);
+      const f = await addFile(db, uid, { boardId, name: img.name, mime: img.mime, data: img.data });
+      it.data.fileId = f.id;
+      if (img.width > 0 && img.height > 0) it.h = Math.max(20, Math.round(it.w * (img.height / img.width)));
+    } catch (e) { notes.push(`Image ${it.data.url.slice(0, 80)} stays a link: ${e.message}`); }
+  }
+  return notes;
 }
 const summary = (v) => ({ id: v.id, title: v.title, style: v.style, format: v.format, scenes: v.scenes.length, seconds: Math.round(videoMs(v) / 1000) });
 
@@ -81,6 +96,7 @@ export const VIDEO_TOOLS = [
         const out = addInto(d, { items: a.items, connections: a.connections }, origin);
         refs = out.refs; added = out.ids;
       }
+      const imgNotes = added.length ? await storeImages(db, uid, r.id, d, added) : [];
       let v;
       if (a.auto || !Array.isArray(a.scenes) || !a.scenes.length) {
         v = autoVideo(d, { title: a.title, style: a.style, format: a.format });
@@ -99,8 +115,25 @@ export const VIDEO_TOOLS = [
       await saveBoard(db, uid, r.id, { data: d });
       const check = added.length ? lintBoard(d, new Set(added)) : [];
       return { board: r.id, name: r.name, video: summary(v), watch: watchUrl(r.id, v.id), added: added.length, refs,
-        ...(unknown.length ? { warnings: [`These targets are not on the board, so those actions are skipped: ${unknown.slice(0, 20).join(', ')}`] } : {}),
+        ...(unknown.length || imgNotes.length ? { warnings: [...(unknown.length ? [`These targets are not on the board, so those actions are skipped: ${unknown.slice(0, 20).join(', ')}`] : []), ...imgNotes] } : {}),
         ...(check.length ? { designCheck: check.slice(0, 10) } : {}) };
+    } },
+  { name: 'add_image', description: 'Put a picture on a board: a logo, a screenshot, a product photo or an animated GIF, from a link. FlowMap keeps its own copy and gives it its real shape. A web page link (e.g. a website home page) gives that page\'s preview picture. Returns the item id to use in videos.',
+    input_schema: { type: 'object', properties: { board: BOARD_ARG, url: { type: 'string', description: 'https link to a .png, .jpg, .gif, .webp or .svg (or a web page)' },
+      x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number', description: 'Width on the board (height follows the picture)' }, rot: { type: 'number' }, caption: { type: 'string', description: 'Optional words under the picture' } }, required: ['board', 'url'] },
+    run: async ({ db, uid }, a) => {
+      const r = await boardFor(db, uid, a.board);
+      const d = parse(r.data);
+      const img = await fetchImage(a.url);
+      const f = await addFile(db, uid, { boardId: r.id, name: img.name, mime: img.mime, data: img.data });
+      const b = bounds((d.items || []).filter((i) => i.type !== 'ink'));
+      const w = Number.isFinite(a.w) ? Math.max(20, Math.min(4000, a.w)) : 480;
+      const h = img.width > 0 && img.height > 0 ? Math.round(w * (img.height / img.width)) : Math.round(w * 0.6);
+      const it = itemFromSpec({ type: 'image', url: img.url, w, h, rot: a.rot, text: a.caption, x: Number.isFinite(a.x) ? a.x : b ? b.x1 + 200 : 0, y: Number.isFinite(a.y) ? a.y : b ? b.y0 : 0 }, { x: 0, y: 0 });
+      it.data.fileId = f.id;
+      d.items.push(it);
+      await saveBoard(db, uid, r.id, { data: d });
+      return { board: r.id, id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, kind: img.mime, size: img.size };
     } },
   { name: 'get_videos', description: 'List the videos on a board, or read one video\'s full script (pass video).',
     input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Video id or title' } }, required: ['board'] },

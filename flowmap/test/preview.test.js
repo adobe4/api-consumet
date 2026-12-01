@@ -54,3 +54,21 @@ test('arrows: an outline with a head, and a box that holds it', () => {
   const b = arrowBounds([[20, 60], [150, 10], [280, 60]], 24, 'triangle', 'none');
   assert.ok(b.x0 < 20 && b.x1 > 280 && b.y0 < 10);
 });
+
+test('images for boards: direct pictures, a page\'s preview picture, sizes, and nothing private', async () => {
+  const { fetchImage, imageSize } = await import('../server/preview.js');
+  const png = Buffer.alloc(40); png.write('\x89PNG\r\n\x1a\n', 0, 'latin1'); png.writeUInt32BE(800, 16); png.writeUInt32BE(400, 20);
+  const pub = async () => [{ address: '93.184.216.34' }];
+  const fake = async (url) => {
+    if (url.endsWith('/logo.png')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+    if (url.endsWith('/home')) return new Response('<html><head><meta property="og:image" content="/logo.png"></head></html>', { headers: { 'content-type': 'text/html' } });
+    return new Response('nope', { status: 404, headers: { 'content-type': 'text/plain' } });
+  };
+  const a = await fetchImage('https://shop.example/logo.png', { fetchImpl: fake, lookup: pub });
+  assert.equal(a.mime, 'image/png'); assert.equal(a.width, 800); assert.equal(a.height, 400);
+  const b = await fetchImage('https://shop.example/home', { fetchImpl: fake, lookup: pub });
+  assert.equal(b.url, 'https://shop.example/logo.png', 'a page gives its preview picture');
+  await assert.rejects(fetchImage('https://shop.example/missing', { fetchImpl: fake, lookup: pub }));
+  await assert.rejects(fetchImage('http://10.0.0.5/x.png', { fetchImpl: fake, lookup: pub }), /not public/);
+  assert.deepEqual(imageSize(Buffer.from('<svg viewBox="0 0 120 60"></svg>'), 'image/svg+xml'), { width: 120, height: 60 });
+});
