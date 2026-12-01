@@ -334,7 +334,7 @@ Image items with an https url (png, jpg, gif, webp, svg) are copied onto the boa
 - Real PNGs with a clear background (money notes, products, people, objects) instead of emojis.
 - Real GIFs: a direct .gif media link (for example from GIPHY or Tenor media servers), up to 1.5 MB. They keep moving in the recording.
 - Real screenshots and photos.
-- Keep pictures clean and real: style {finish:"none", shadow:"flat"} and no stroke is the default and right for most things. Never add a stroke or shadow to logos and wordmarks, money notes, screenshots, documents or photos: it makes them look fake.
+- Keep pictures clean and real: style {finish:"none", shadow:"flat"} and no stroke is the default and right for most things. Never add a stroke or shadow to logos and wordmarks, screenshots or documents: it makes them look fake. Banknotes in a small fanned pile may have a soft float shadow (it makes the pile look physical).
 - A sticker stroke (strokeW 6-10, strokeC "#ffffff" on dark or "#1c1916" on light; it follows the picture's own outline) or a soft shadow ("raised") is a rare extra, only for a cut-out object that gets lost on the background. At most one or two in a whole video, never on everything.
 
 AUDIO
@@ -349,6 +349,15 @@ Before make_video, ask the owner which background they want, unless they already
 
 USE THE BOARD'S OWN FEATURES
 A video is the board acted out, so build it with everything a board has: frames (as screens or slides), cards with a title and text, sticky notes, stickers and emoji, shapes (pill buttons, ellipses, stars, speech bubbles, arrows, diamonds), checklists (tick them with check), progress bars and stat tiles (numbers that matter), tables, a connection line only when it really explains something (use them rarely), paper clips, pins and tape on pictures, link cards with previews, and hide items (a cover you reveal). Mix them with real pictures. Then point, circle, drag and reveal them.
+
+THE OWNER'S TASTE (learned from how the owner rearranged a board reel; follow it)
+- Lay the story out like a sentence that reads LEFT TO RIGHT in one row: logo, its name, "+", logo, its name, "=", result. Then keep going to the right for the next part; do not drop the next part underneath where it peeks into the shots above.
+- Logo on top, a short name card under it (the name only, in capitals, e.g. "CLAUDE AI", "DOMO SAUTI"); no extra description words on the card. Logos sit on the board as they are (no tile behind them).
+- Money looks physical: a small pile of 2-3 banknotes slightly fanned, with a soft float shadow.
+- Steps the owner explains in order get one card each in a row with an arrow between them; show each step on its own and let the camera follow the arrow to the next.
+- A list of options (things you can make) is a short column of coloured pills; point at them one by one from the side so no word is covered.
+- Only what the voice talks about is on screen; leftovers that the script does not mention are not used in the shots.
+- Each shot must hold only its own part: keep about 400 sideways and 900 up or down between parts.
 
 CAMERA DISTANCE
 Keep the camera close. Frame one idea at a time and travel to the next (scroll, glide, pan sideways). Never zoom out so far that the whole layout shows at once: it gives away what comes next and the words get tiny. To reveal, zoom out only a little, just enough to bring the one hidden thing next to it into view, then move in again. make_video warns when a camera frames too much.
