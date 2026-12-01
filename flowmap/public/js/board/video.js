@@ -4,7 +4,7 @@
 // with a marker, draws arrows, writes words, drags things and shakes a little while it talks.
 // Nothing here is saved: the board in the player is a copy.
 import { h } from '../util.js';
-import { handArt, HAND_TIPS, HAND_BOX, preloadHands } from './hand.js';
+import { handArt, HAND_TIPS, HAND_BOX, preloadHands, flatSrc, FLAT_TIP, FLAT_WRIST } from './hand.js';
 import { sayMs, sanitizeVideo } from '/shared/video.js';
 import { saveFile, onBack, inApp } from '../native.js';
 import { svgEl } from '../surface.js';
@@ -149,28 +149,48 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const drag = Math.min(L, H * 0.5), ux = dx / L, uy = dy / L;
     const s0 = { x: W * 0.6 - ux * drag / 2, y: H * 0.55 - uy * drag / 2 };
     const w0 = sf.toWorld(s0.x, s0.y);
-    await handTo(w0.x, w0.y, r);
-    await tween(110, (e) => { hand.scale = 1 - 0.07 * e; hand.lift = -3 * e; }, r);
-    await tween(ms ?? Math.max(650, Math.min(1300, L * 0.8)), (e, raw) => {
+    // the whole scroll keeps to its time (ms): a quick reach for the screen, then the drag
+    const total = ms ?? Math.max(650, Math.min(1300, L * 0.8));
+    const reach = Math.min(320, total * 0.3);
+    await handTo(w0.x, w0.y, r, reach);
+    const tok = handTok;
+    const mine = () => tok === handTok;
+    await tween(90, (e) => { if (mine()) { hand.scale = 1 - 0.07 * e; hand.lift = -3 * e; } }, r);
+    await tween(Math.max(380, total - reach - 90), (e, raw) => {
       sf.flyTo({ k: from.k + (f.k - from.k) * e, tx: from.tx + dx * e, ty: from.ty + dy * e }, 0);
+      if (!mine()) return;
       const t = Math.min(1, raw * 1.35), fe = 1 - Math.pow(1 - t, 2); // the finger leads, then lets the screen glide
       const w = sf.toWorld(s0.x + ux * drag * fe, s0.y + uy * drag * fe);
       hand.x = w.x; hand.y = w.y;
     }, r);
-    await tween(140, (e) => { hand.scale = 0.93 + 0.07 * e; hand.lift = -3 * (1 - e); }, r);
+    if (mine()) await tween(120, (e) => { hand.scale = 0.93 + 0.07 * e; hand.lift = -3 * (1 - e); }, r);
+    else hand.scale = 1;
   }
 
   // ---------- the hand ----------
-  const hk = video.hand.kind;
+  let hk = video.hand.kind; // the agent can switch it mid-video with a "pointer" action
   const handEl = h('div', { class: 'vp-hand', hidden: true });
   const shadowEl = h('div', { class: 'vp-hand-shadow', hidden: true });
-  fx.append(shadowEl, handEl);
-  const hand = { x: 0, y: 0, pose: hk === 'pen' ? 'pen' : hk === 'cursor' ? 'cursor' : hk === 'custom' ? 'custom' : 'point', shown: false, rot: 0, scale: 1, shake: 0, wave: 0, talk: 0, lift: 0 };
+  // the stick pointer: a flat hand on a wooden stick, held from outside the frame (drawn in screen space)
+  const stickSvg = svgEl('svg', { class: 'vp-stick' });
+  const stickShadow = svgEl('g', { class: 'vp-stick-sh' }, stickSvg);
+  const shLine = svgEl('line', { 'stroke-linecap': 'round' }, stickShadow);
+  const shImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX }, stickShadow);
+  const stickOut = svgEl('line', { stroke: '#5b3a1f', 'stroke-linecap': 'round' }, stickSvg);
+  const stickWood = svgEl('line', { stroke: '#b9834a', 'stroke-linecap': 'round' }, stickSvg);
+  const stickShine = svgEl('line', { stroke: '#e2b47a', 'stroke-linecap': 'round', opacity: 0.8 }, stickSvg);
+  const stickCap = svgEl('circle', { fill: '#4a3020' }, stickSvg);
+  const stickImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX }, stickSvg);
+  stickSvg.style.display = 'none';
+  fx.append(shadowEl, handEl, stickSvg);
+  const poseFor = (k) => (k === 'pen' ? 'pen' : k === 'cursor' ? 'cursor' : k === 'custom' ? 'custom' : k === 'stick' ? 'stick' : 'point');
+  const hand = { x: 0, y: 0, pose: poseFor(hk), shown: false, rot: 0, scale: 1, shake: 0, wave: 0, talk: 0, lift: 0, ox: 0, oy: 0 };
   const custom = board.data?.settings?.pointer || null;
   let drawnPose = '';
   function paintHand() {
     if (drawnPose === hand.pose) return;
     drawnPose = hand.pose;
+    if (hand.pose === 'stick') { const src = flatSrc(video.hand.skin); stickImg.setAttribute('href', src); shImg.setAttribute('href', src); handEl.innerHTML = shadowEl.innerHTML = ''; return; }
     shadowEl.innerHTML = handEl.innerHTML = `<svg viewBox="0 0 ${HAND_BOX} ${HAND_BOX}" width="100%" height="100%">${handArt(hand.pose, video.hand.skin, custom)}</svg>`;
   }
   // the hand's size follows the frame (a phone-sized frame gets a phone-sized finger)
@@ -180,9 +200,10 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   function handLoop() {
     if (!root.isConnected) return;
     requestAnimationFrame(handLoop);
-    if (hk === 'none' || !hand.shown) { handEl.hidden = true; shadowEl.hidden = true; return; }
+    if (hk === 'none' || !hand.shown) { handEl.hidden = true; shadowEl.hidden = true; stickSvg.style.display = 'none'; return; }
     paintHand();
-    handEl.hidden = false; shadowEl.hidden = false;
+    const onStick = hand.pose === 'stick';
+    handEl.hidden = onStick; shadowEl.hidden = onStick; stickSvg.style.display = onStick ? '' : 'none';
     const t = now();
     // a hand is never perfectly still: it breathes, and while the voice talks it nods and shakes a little
     hand.talk += ((talking && !paused ? 1 : 0) - hand.talk) * 0.06;
@@ -191,6 +212,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     if (hand.shake) { rot += Math.sin(t * 0.04) * 11 * hand.shake; dx += Math.sin(t * 0.05) * 6 * hand.shake; }
     if (hand.wave) rot += Math.sin(t * 0.011) * 20 * hand.wave;
     const p = sf.toScreen(hand.x, hand.y);
+    dx += hand.ox; dy += hand.oy;
+    if (onStick) { paintStick(p.x + dx, p.y + dy - hand.lift, rot); return; }
     const s = handPx(), k = s / HAND_BOX, w = s;
     const [tx0, ty] = HAND_TIPS[hand.pose] || HAND_TIPS.point;
     const left = video.hand.side === 'left';
@@ -202,25 +225,54 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     shadowEl.style.transformOrigin = handEl.style.transformOrigin;
     shadowEl.style.transform = `translate(${p.x - tx * k + dx + 10 + hand.lift * 0.6}px, ${p.y - ty * k + dy + 16 + hand.lift * 0.4}px) rotate(${left ? -rot : rot}deg) ${left ? 'scaleX(-1)' : ''}`;
   }
+  // the stick comes in from a holder below the frame's corner; the hand turns to point along it
+  const NAT = Math.atan2(FLAT_TIP[1] - FLAT_WRIST[1], FLAT_TIP[0] - FLAT_WRIST[0]);
+  function paintStick(tx, ty, sway) {
+    const W = frame.clientWidth, H = frame.clientHeight;
+    stickSvg.setAttribute('viewBox', `0 0 ${W} ${H}`); stickSvg.setAttribute('width', W); stickSvg.setAttribute('height', H);
+    const left = video.hand.side === 'left';
+    const hx = left ? -H * 0.18 : W + H * 0.18, hy = H * 1.3;
+    const ang = Math.atan2(ty - hy, tx - hx) + (sway * Math.PI) / 360;
+    const rot = ang - NAT;
+    const s = handPx() * 0.62 * hand.scale, k = s / HAND_BOX;
+    const c = Math.cos(rot), sn = Math.sin(rot);
+    const wx0 = (FLAT_WRIST[0] - FLAT_TIP[0]) * k, wy0 = (FLAT_WRIST[1] - FLAT_TIP[1]) * k;
+    const wx = tx + wx0 * c - wy0 * sn, wy = ty + wx0 * sn + wy0 * c;
+    const ex = wx + (hx - tx) * 2, ey = wy + (hy - ty) * 2; // well past the frame edge
+    const sw = Math.max(5, s * 0.085);
+    const tf = `translate(${tx} ${ty}) rotate(${(rot * 180) / Math.PI}) translate(${-FLAT_TIP[0] * k} ${-FLAT_TIP[1] * k}) scale(${k})`;
+    for (const [el, width] of [[stickOut, sw + 4], [stickWood, sw], [shLine, sw]]) { el.setAttribute('x1', wx); el.setAttribute('y1', wy); el.setAttribute('x2', ex); el.setAttribute('y2', ey); el.setAttribute('stroke-width', width); }
+    const nx = -Math.sin(ang) * sw * 0.22, ny = Math.cos(ang) * sw * 0.22;
+    stickShine.setAttribute('x1', wx + nx); stickShine.setAttribute('y1', wy + ny); stickShine.setAttribute('x2', ex + nx); stickShine.setAttribute('y2', ey + ny); stickShine.setAttribute('stroke-width', sw * 0.28);
+    stickCap.setAttribute('cx', wx); stickCap.setAttribute('cy', wy); stickCap.setAttribute('r', sw * 0.85);
+    stickImg.setAttribute('transform', tf);
+    shImg.setAttribute('transform', tf); stickShadow.setAttribute('transform', `translate(${8 + hand.lift * 0.5} ${12 + hand.lift * 0.4})`);
+  }
   requestAnimationFrame(handLoop);
+  // only the newest hand action moves the hand: when actions overlap, the new one takes over cleanly
+  let handTok = 0;
   async function handTo(wx, wy, r, ms) {
+    const tok = ++handTok;
+    hand.pose = poseFor(hk); hand.ox = 0; hand.oy = 0;
     if (hk === 'none') { hand.x = wx; hand.y = wy; return; }
     if (!hand.shown) { const o = offscreen(); hand.x = o.x; hand.y = o.y; hand.shown = true; }
     const a = sf.toScreen(hand.x, hand.y), b = sf.toScreen(wx, wy);
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
     if (dist < 2) return;
-    const dur = ms ?? Math.max(380, Math.min(1150, dist * 1.15 + 220));
+    // quick and direct, like moving a mouse
+    const dur = ms ?? Math.max(280, Math.min(820, dist * 0.7 + 170));
     const sx = hand.x, sy = hand.y;
     // people move a hand in a slight arc, fast in the middle, and settle with a tiny overshoot
-    const nx = -(wy - sy), ny = wx - sx, bend = 0.12;
+    const nx = -(wy - sy), ny = wx - sx, bend = 0.07;
     const cx = (sx + wx) / 2 + nx * bend, cy = (sy + wy) / 2 + ny * bend;
     await tween(dur, (e) => {
+      if (tok !== handTok) return;
       const u = e, v = 1 - e;
       hand.x = v * v * sx + 2 * v * u * cx + u * u * wx;
       hand.y = v * v * sy + 2 * v * u * cy + u * u * wy;
       hand.lift = Math.sin(Math.PI * e) * 10;
     }, r, (t) => { const o = easeIO(t); return t < 1 ? o + Math.sin(Math.PI * t) * 0.04 * t : 1; });
-    hand.lift = 0;
+    if (tok === handTok) hand.lift = 0;
   }
   async function handOff(r) { if (!hand.shown) return; const o = offscreen(); await handTo(o.x, o.y, r, 700); hand.shown = false; }
   function ripple() {
@@ -229,7 +281,19 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     el.style.left = `${p.x}px`; el.style.top = `${p.y}px`;
     fx.append(el); setTimeout(() => el.remove(), 700);
   }
-  async function tap(r) { await tween(130, (e) => { hand.scale = 1 - 0.12 * e; hand.lift = -4 * e; }, r); ripple(); await tween(170, (e) => { hand.scale = 0.88 + 0.12 * e; hand.lift = -4 * (1 - e); }, r, easeOut); }
+  async function press(r, ring) { await tween(120, (e) => { hand.scale = 1 - 0.1 * e; hand.lift = -4 * e; }, r); if (ring) ripple(); await tween(160, (e) => { hand.scale = 0.9 + 0.1 * e; hand.lift = -4 * (1 - e); }, r, easeOut); }
+  // "this one!": what the pointer does once it is there (the agent picks; point wiggles, tap presses by default)
+  async function gesture(kind, r, ms) {
+    const A = Math.max(6, handPx() * 0.06), tok = handTok, mine = () => tok === handTok;
+    if (kind === 'wiggle') await tween(ms ?? 480, (e) => { if (mine()) hand.ox = Math.sin(e * Math.PI * 6) * A * (1 - e * 0.7); }, r, (t) => t);
+    else if (kind === 'bob') await tween(ms ?? 560, (e) => { if (mine()) hand.oy = -Math.abs(Math.sin(e * Math.PI * 2)) * A * 1.3; }, r, (t) => t);
+    else if (kind === 'nudge') {
+      // poke along the way the finger points (up and a little left for the hand; along the stick for the stick)
+      const ux = hand.pose === 'stick' ? 0 : -0.24, uy = -1;
+      await tween(ms ?? 520, (e) => { if (!mine()) return; const q = Math.max(0, Math.sin(e * Math.PI * 4)) * A; hand.ox = ux * q; hand.oy = uy * q; }, r, (t) => t);
+    } else if ((kind === 'press' || kind === 'ripple') && mine()) await press(r, kind === 'ripple');
+    if (mine()) { hand.ox = 0; hand.oy = 0; }
+  }
   // after pointing, a real hand drops back a little so people can see what it pointed at
   async function settle(r) {
     if (hk === 'none' || !hand.shown) return;
@@ -237,8 +301,16 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const w = sf.toWorld(p.x + s * 0.18, p.y + s * 0.42);
     await handTo(w.x, w.y, r, 420);
   }
-  // where to put the finger on a thing so the hand does not cover what it points at
-  const touchPoint = (b) => ({ x: b.x + b.w * (b.w > 160 ? 0.3 : 0.5), y: b.y + b.h * (b.h > 120 ? 0.72 : 0.6) });
+  // where the finger lands on a thing: the middle by default (just under the words for text, so they stay
+  // readable), or the anchor the agent asked for; follows the item's own rotation
+  const ANCH = { center: [0.5, 0.5], top: [0.5, 0.12], bottom: [0.5, 0.88], left: [0.1, 0.5], right: [0.9, 0.5], above: [0.5, -0.06], below: [0.5, 1.04], 'top-left': [0.12, 0.12], 'top-right': [0.88, 0.12], 'bottom-left': [0.12, 0.88], 'bottom-right': [0.88, 0.88] };
+  function aim(id, anchor) {
+    const it = E.byId(id); if (!it) return null;
+    const [fx0, fy0] = Array.isArray(anchor) ? anchor : ANCH[anchor] || (it.type === 'text' ? [0.5, 0.9] : ANCH.center);
+    const lx = (fx0 - 0.5) * it.w, ly = (fy0 - 0.5) * it.h, a = ((it.rot || 0) * Math.PI) / 180;
+    return { x: it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), y: it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a) };
+  }
+  async function after(st, r) { if (st.after === 'back') await settle(r); else if (st.after === 'off') await handOff(r); }
 
   // ---------- marker ink (in board space, so it stays on the thing it marks when the camera moves) ----------
   // its own layer above every item (items stack from 10000 up)
@@ -258,17 +330,18 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
     const total = cum[cum.length - 1] || 1;
     await handTo(points[0].x, points[0].y, r);
-    const was = hand.pose; if (hk === 'hand') hand.pose = 'pen';
+    const tok = handTok;
+    if (hk === 'hand') hand.pose = 'pen';
     const dur = ms ?? Math.max(450, Math.min(1800, total * (sf.cam.k || 1) * 1.6));
     let seg = 1;
     await tween(dur, (e) => {
       const at = e * total;
       while (seg < cum.length - 1 && cum[seg] < at) seg++;
       const a = points[seg - 1], b = points[seg], f = (at - cum[seg - 1]) / ((cum[seg] - cum[seg - 1]) || 1);
-      hand.x = a.x + (b.x - a.x) * f; hand.y = a.y + (b.y - a.y) * f;
+      if (tok === handTok) { hand.x = a.x + (b.x - a.x) * f; hand.y = a.y + (b.y - a.y) * f; }
       path.style.strokeDashoffset = `${len * (1 - e)}`;
     }, r, (t) => t);
-    hand.pose = was;
+    if (tok === handTok) hand.pose = poseFor(hk);
   }
   const jitter = (v, amt) => v + (Math.random() - 0.5) * amt;
   function circlePts(b) {
@@ -315,9 +388,10 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     t.textContent = text;
     const w = t.getBBox().width;
     await handTo(x, y, r);
-    const was = hand.pose; if (hk === 'hand') hand.pose = 'pen';
-    await tween(Math.max(600, text.length * 85), (e) => { rect.setAttribute('width', size + w * e); hand.x = x + w * e; hand.y = y + Math.sin(e * text.length * 1.7) * size * 0.12; }, r, (q) => q);
-    hand.pose = was;
+    const tok = handTok;
+    if (hk === 'hand') hand.pose = 'pen';
+    await tween(Math.max(600, text.length * 85), (e) => { rect.setAttribute('width', size + w * e); if (tok === handTok) { hand.x = x + w * e; hand.y = y + Math.sin(e * text.length * 1.7) * size * 0.12; } }, r, (q) => q);
+    if (tok === handTok) hand.pose = poseFor(hk);
   }
 
   // ---------- voice and captions ----------
@@ -390,8 +464,10 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     if (st.target && !b && !['pause', 'shake', 'wave', 'hand-off', 'hand-on'].includes(st.do)) return; // not on the board
     const color = st.color || INK;
     switch (st.do) {
-      case 'point': { const p = touchPoint(b); await handTo(p.x, p.y, r, st.ms); await sleep(450, r); await settle(r); break; }
-      case 'tap': { const p = touchPoint(b); await handTo(p.x, p.y, r, st.ms); await tap(r); await sleep(200, r); await settle(r); break; }
+      case 'point': { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r, st.ms); await gesture(st.gesture || 'wiggle', r); await after(st, r); break; }
+      case 'tap': { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r, st.ms); await gesture(st.gesture || 'press', r); await after(st, r); break; }
+      // a new pointer: the old one leaves the screen, the new one comes in with the next action
+      case 'pointer': { if (st.kind && st.kind !== hk) { await handOff(r); hk = st.kind; hand.pose = poseFor(hk); drawnPose = ''; } break; }
       case 'circle': await stroke(circlePts(b), r, { color, ms: st.ms }); break;
       case 'underline': await stroke(underlinePts(b), r, { color, ms: st.ms }); break;
       case 'box': await stroke(boxPts(b), r, { color, ms: st.ms }); break;
@@ -407,15 +483,15 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
         const tx = 'w' in dest ? dest.x + dest.w / 2 - it.w / 2 : dest.x - it.w / 2, ty = 'w' in dest ? dest.y + dest.h / 2 - it.h / 2 : dest.y - it.h / 2;
         const g = { x: it.x + it.w / 2, y: it.y + it.h / 2 };
         await handTo(g.x, g.y, r);
-        const was = hand.pose; if (hk === 'hand') hand.pose = 'grab';
+        if (hk === 'hand') hand.pose = 'grab';
         await tween(140, (e) => { hand.scale = 1 - 0.06 * e; }, r);
         const x0 = it.x, y0 = it.y;
         await tween(st.ms ?? 1100, (e) => { const x = x0 + (tx - x0) * e, y = y0 + (ty - y0) * e; moveItem(it.id, x, y); hand.x = x + it.w / 2; hand.y = y + it.h / 2; hand.lift = Math.sin(Math.PI * e) * 14; }, r);
         await tween(140, (e) => { hand.scale = 0.94 + 0.06 * e; }, r);
-        hand.pose = was; hand.lift = 0;
+        hand.pose = poseFor(hk); hand.lift = 0;
         break;
       }
-      case 'shake': { if (b) { const p = touchPoint(b); await handTo(p.x, p.y, r); } else if (!hand.shown) { const c = sf.toWorld(sf.size.W * 0.62, sf.size.H * 0.6); await handTo(c.x, c.y, r); } await tween(150, (e) => { hand.shake = e; }, r); await sleep(st.ms ?? 900, r); await tween(200, (e) => { hand.shake = 1 - e; }, r); break; }
+      case 'shake': { if (b) { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r); } else if (!hand.shown) { const c = sf.toWorld(sf.size.W * 0.62, sf.size.H * 0.6); await handTo(c.x, c.y, r); } await tween(150, (e) => { hand.shake = e; }, r); await sleep(st.ms ?? 900, r); await tween(200, (e) => { hand.shake = 1 - e; }, r); break; }
       case 'wave': { if (!hand.shown) { const c = sf.toWorld(sf.size.W * 0.6, sf.size.H * 0.55); await handTo(c.x, c.y, r); } await tween(200, (e) => { hand.wave = e; }, r); await sleep(st.ms ?? 1300, r); await tween(250, (e) => { hand.wave = 1 - e; }, r); break; }
       case 'highlight': { const el = E.els.get(st.target); el?.classList.add('v-glow'); await sleep(st.ms ?? 1500, r); el?.classList.remove('v-glow'); break; }
       case 'zoom': await camera({ target: [st.target], zoom: st.zoom || 1.4 }, r); break;
@@ -471,8 +547,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     everShown.forEach((id) => setHidden(id, true));
     for (let j = 0; j < i; j++) { video.scenes[j].hide.forEach((id) => setHidden(id, true)); video.scenes[j].show.forEach((id) => setHidden(id, false)); }
     capWords = []; paintCaption(); titleEl.hidden = true;
-    hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; talking = false;
-    if (hk === 'pen') hand.pose = 'pen';
+    hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; hand.ox = 0; hand.oy = 0; talking = false;
+    hk = video.hand.kind; hand.pose = poseFor(hk); drawnPose = '';
     camera(video.scenes[i]?.camera, run, true);
   }
   // ---------- timeline videos: events at exact seconds, in step with an audio track ----------
@@ -510,8 +586,9 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
       else if (e.do === 'hide') (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, true));
       else if (e.do === 'clear') clearInk();
     }
-    hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; talking = false;
-    if (hk === 'pen') hand.pose = 'pen';
+    const sw = events.filter((e) => e.do === 'pointer' && e.kind && e.t * 1000 <= T).pop();
+    hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; hand.ox = 0; hand.oy = 0; talking = false;
+    hk = sw ? sw.kind : video.hand.kind; hand.pose = poseFor(hk); drawnPose = '';
     camera(cam ? { target: cam.targets, all: cam.all, zoom: cam.zoom } : { all: true }, run, true);
   }
   async function playTimeline(fromMs) {

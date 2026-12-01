@@ -1090,3 +1090,5 @@ html.vp-open, html.vp-open body { overflow: hidden; }
 .t-image.fin-none.sh-float .img img { filter: drop-shadow(0 26px 26px rgba(20, 12, 6, 0.36)); }
 .t-image.fin-none.stroked.sh-raised .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)) drop-shadow(0 10px 12px rgba(20, 12, 6, 0.32)); }
 .t-image.fin-none.stroked.sh-float .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)) drop-shadow(0 26px 26px rgba(20, 12, 6, 0.36)); }
+.vp-stick { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2; }
+.vp-stick-sh { filter: brightness(0) blur(6px); opacity: .2; }

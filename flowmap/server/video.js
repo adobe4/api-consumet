@@ -6,7 +6,7 @@ import { HttpError } from './models.js';
 import { findBoard, createBoard, saveBoard, addInto, addFile, lintBoard, itemFromSpec, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
 import { fetchImage, fetchAudio } from './preview.js';
 import { emptyBoard, bounds } from '../shared/board.js';
-import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, EVENT_KINDS, VIDEO_LIMITS } from '../shared/video.js';
+import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, GESTURES, ANCHORS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, EVENT_KINDS, VIDEO_LIMITS } from '../shared/video.js';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard(); } };
 const APP_URL = (process.env.PUBLIC_URL || 'https://flowmap-tau.vercel.app').replace(/\/$/, '');
@@ -24,7 +24,7 @@ export const VIDEO_GUIDE = `VIDEOS: FlowMap is a stage for screen-recorded video
 const STEP_SCHEMA = {
   type: 'object',
   properties: {
-    do: { type: 'string', enum: STEP_KINDS, description: 'scroll: the finger drags the screen to the target. point: hand moves to it and points. tap: points and taps (ripple). circle / underline / box / check / cross: hand draws that mark on it with a marker. arrow: draws an arrow from target to "to". draw: hand draws "points" (fractions 0-1 of the target box when target is given, else board coordinates). write: hand writes "text" in handwriting next to the target. drag: hand grabs the target and moves it to "to" (a ref or {x,y}). shake: the hand shakes for emphasis. wave: hand waves. highlight: the target glows. zoom: camera zooms to the target ("zoom" times closer). reveal / hide: make the target appear or disappear. pause: wait "ms". hand-off / hand-on: hide or show the hand.' },
+    do: { type: 'string', enum: STEP_KINDS, description: 'scroll: the finger drags the screen to the target. point: hand moves to it and points, then wiggles (see gesture). tap: points and presses. pointer: switch the pointer kind (see kind). circle / underline / box / check / cross: hand draws that mark on it with a marker. arrow: draws an arrow from target to "to". draw: hand draws "points" (fractions 0-1 of the target box when target is given, else board coordinates). write: hand writes "text" in handwriting next to the target. drag: hand grabs the target and moves it to "to" (a ref or {x,y}). shake: the hand shakes for emphasis. wave: hand waves. highlight: the target glows. zoom: camera zooms to the target ("zoom" times closer). reveal / hide: make the target appear or disappear. pause: wait "ms". hand-off / hand-on: hide or show the hand.' },
     target: { type: 'string', description: 'Item id or ref' },
     to: { description: 'For arrow and drag: an item id/ref, or {x, y} on the board' },
     points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'For draw: [[x,y], ...]' },
@@ -33,6 +33,10 @@ const STEP_SCHEMA = {
     at: { type: 'number', description: 'Seconds after the scene starts. Leave out to run after the previous step.' },
     ms: { type: 'number', description: 'How long the action takes, milliseconds' },
     zoom: { type: 'number', description: 'For zoom: how much closer (1.5 = 50% closer)' },
+    gesture: { type: 'string', enum: GESTURES, description: 'For point/tap: what the pointer does once there. wiggle (quick left-right like shaking a mouse cursor at it; default for point), bob (pops up and down), press (pushes in; default for tap), nudge (pokes toward it twice), still, ripple (a ring on screen; looks artificial, rarely)' },
+    anchor: { description: `For point/tap/shake: where on the target the finger lands: ${ANCHORS.join(', ')}, or [fx, fy] fractions of its box ([0.5, 0.5] = the middle). Default: the middle (just under the words for text)` },
+    after: { type: 'string', enum: ['stay', 'back', 'off'], description: 'For point/tap: stay on the target (default), back (drop back a little so it can be seen), off (the hand leaves the screen)' },
+    kind: { type: 'string', enum: HAND_KINDS, description: 'For do "pointer": switch the pointer from now on: hand (3D hand), stick (flat 2D hand on a wooden stick held from off screen), cursor (mouse arrow), pen, custom, none' },
   },
   required: ['do'],
 };
@@ -48,6 +52,10 @@ const EVENT_SCHEMA = {
     ms: { type: 'number', description: 'How long the action takes, milliseconds (match the audio)' },
     zoom: { type: 'number', description: 'Camera/zoom: 1 = fit the targets, 2 = twice as close, 0.5 = zoomed out to show what is around' },
     move: { type: 'string', enum: CAMERA_MOVES },
+    gesture: { type: 'string', enum: GESTURES, description: 'For point/tap: what the pointer does once there. wiggle (quick left-right like shaking a mouse cursor at it; default for point), bob (pops up and down), press (pushes in; default for tap), nudge (pokes toward it twice), still, ripple (a ring on screen; looks artificial, rarely)' },
+    anchor: { description: `For point/tap/shake: where on the target the finger lands: ${ANCHORS.join(', ')}, or [fx, fy] fractions of its box ([0.5, 0.5] = the middle). Default: the middle (just under the words for text)` },
+    after: { type: 'string', enum: ['stay', 'back', 'off'], description: 'For point/tap: stay on the target (default), back (drop back a little so it can be seen), off (the hand leaves the screen)' },
+    kind: { type: 'string', enum: HAND_KINDS, description: 'For do "pointer": switch the pointer from now on: hand (3D hand), stick (flat 2D hand on a wooden stick held from off screen), cursor (mouse arrow), pen, custom, none' },
   },
   required: ['t', 'do'],
 };
@@ -77,7 +85,7 @@ const LOOK_PROPS = {
   format: { type: 'string', enum: VIDEO_FORMATS, description: '16:9 YouTube, 9:16 reels/TikTok/Shorts, 1:1 feed' },
   voice: { type: 'object', properties: { lang: { type: 'string', description: 'Voice language, e.g. en-US, en-GB, sw (Swahili)' }, rate: { type: 'number', description: '0.5-2, 1 normal' }, pitch: { type: 'number' }, on: { type: 'boolean', description: 'false: silent with captions, for the owner to narrate' } } },
   captions: { type: 'string', enum: CAPTIONS, description: 'line (a subtitle line), words (big word-by-word, for reels), off' },
-  hand: { type: 'object', properties: { kind: { type: 'string', enum: HAND_KINDS, description: 'hand (a real-looking pointing hand), cursor (mouse arrow), pen (hand holding a marker), custom (the owner\'s own pointer picture), none' }, skin: { type: 'string', enum: HAND_SKINS }, size: { type: 'number', description: 'Pixels, 50-320' }, side: { type: 'string', enum: ['right', 'left'], description: 'Which side the arm comes from' } } },
+  hand: { type: 'object', properties: { kind: { type: 'string', enum: HAND_KINDS, description: 'hand (a real-looking 3D pointing hand), stick (a flat 2D hand mounted on a wooden stick, held from off screen, like a teacher pointing), cursor (mouse arrow), pen (hand holding a marker), custom (the owner\'s own pointer picture), none. Switch mid-video with the pointer action.' }, skin: { type: 'string', enum: HAND_SKINS }, size: { type: 'number', description: 'Pixels, 50-320' }, side: { type: 'string', enum: ['right', 'left'], description: 'Which side the arm comes from' } } },
 };
 const BOARD_ARG = { type: 'string', description: 'Board id or name. A name that does not exist yet makes a new board with that name.' };
 
@@ -293,8 +301,11 @@ CAMERA (timeline: {t, do:"camera", target:[ids] or "all", zoom, move, ms})
 - ms: exact duration of the move.
 
 HAND ACTIONS (timeline: {t, do, target, ...}; default durations in brackets; ms overrides)
-- point (hand moves there ~0.4-1.1 s by distance, then holds 0.45 s)
-- tap (move + 0.3 s tap with a ripple)
+- point (moves there ~0.4-1.1 s by distance, then a 0.5 s gesture, and stays there)
+- tap (moves there, then a 0.3 s press, and stays)
+  gesture (point/tap): wiggle = quick left-right like shaking a mouse cursor at it (point default), bob = pops up and down, press = pushes in (tap default), nudge = pokes toward it twice, still, ripple (a ring; looks artificial, use rarely).
+  anchor: where on the target the finger lands: center, top, bottom, left, right, above, below, top-left, top-right, bottom-left, bottom-right, or [fx, fy] fractions of the box. Default: the middle (just under the words for text). Rotated items are followed.
+  after: stay (default: the finger stays on it while you talk), back (drops back a little), off (leaves the screen).
 - circle (marker circle around it ~0.8-1.8 s), underline (~0.6-1 s), box (~1.2 s), check (green tick 0.5 s), cross (~1 s)
 - arrow (from target to "to", ~1.2 s plus head)
 - draw (points, fractions 0-1 of the target box, or board coordinates without a target)
@@ -304,7 +315,11 @@ HAND ACTIONS (timeline: {t, do, target, ...}; default durations in brackets; ms 
 - shake (emphasis shake ~1.2 s), wave (~1.7 s)
 - highlight (target glows 1.5 s), zoom (camera to target, zoom factor)
 - show / hide / reveal (items pop in or vanish; items that show later start hidden), clear (wipe the ink), pause, hand-off, hand-on
-The hand uses a pencil while drawing or writing and a fist while dragging. Start an action a little before the word it matches (about 0.3 s), because the hand has to travel. Do not start two hand actions at the same time.
+POINTERS (hand.kind, or switch at any second with {t, do:"pointer", kind})
+- hand: a real-looking 3D hand (default). It uses a pencil while drawing or writing and a fist while dragging.
+- stick: a flat 2D hand mounted on a wooden stick, held from outside the screen (bottom corner of hand.side), like a presenter's pointer stick. Good for calm explainers, a playful change of pace, or pointing at small things far apart.
+- cursor: a mouse arrow, for screen-recording or software tutorials. pen, custom (the owner's own pointer picture), none.
+Mix them when it helps: for example the 3D hand for the hook, then the stick for a list. Start an action a little before the word it matches (about 0.3 s), because the hand has to travel. Do not start two hand actions at the same time.
 
 PICTURES (prefer real assets every time)
 Image items with an https url (png, jpg, gif, webp, svg) are copied onto the board with their real shape. A website link gives its preview picture. add_image adds one picture to any board.

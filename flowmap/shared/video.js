@@ -6,13 +6,20 @@
 export const VIDEO_FORMATS = ['16:9', '9:16', '1:1'];
 // yapper: a TikTok talker pointing at a phone screen — no captions, a big finger, scrolling from screen to screen
 export const VIDEO_STYLES = ['explainer', 'documentary', 'tutorial', 'reel', 'yapper'];
-export const HAND_KINDS = ['hand', 'cursor', 'pen', 'custom', 'none'];
+// hand: a real-looking 3D hand. stick: a flat 2D hand mounted on a wooden stick, held from outside the screen
+export const HAND_KINDS = ['hand', 'stick', 'cursor', 'pen', 'custom', 'none'];
+// how the pointer shows "this one!" once it arrives: wiggle (quick left-right, like shaking a mouse cursor at
+// something), bob (pops up and down), press (pushes in like a tap), nudge (pokes toward it twice), still,
+// ripple (a ring on the screen)
+export const GESTURES = ['wiggle', 'bob', 'press', 'nudge', 'still', 'ripple'];
+// where on the target the pointer lands; or [fx, fy] fractions of the target box (0.5, 0.5 = the middle)
+export const ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'above', 'below', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 export const HAND_SKINS = ['light', 'medium', 'tan', 'brown', 'dark'];
 export const CAPTIONS = ['off', 'line', 'words'];
 export const CAMERA_MOVES = ['glide', 'cut', 'drift', 'scroll'];
 // what the hand (or the video) can do inside a scene
 export const STEP_KINDS = ['scroll', 'clear', 'point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
-  'highlight', 'zoom', 'reveal', 'hide', 'pause', 'hand-off', 'hand-on'];
+  'highlight', 'zoom', 'reveal', 'hide', 'pause', 'hand-off', 'hand-on', 'pointer'];
 // a timeline video: events at exact seconds (for an agent's own audio or the owner's voice recording)
 export const EVENT_KINDS = [...STEP_KINDS, 'camera', 'show'];
 export const VIDEO_LIMITS = { videos: 20, scenes: 80, steps: 30, say: 1500, events: 500, size: 250_000 };
@@ -46,6 +53,11 @@ function cleanStep(raw) {
   if (Number.isFinite(s.zoom)) out.zoom = num(s.zoom, 1, 0.2, 6);
   const c = color(s.color); if (c) out.color = c;
   const t = str(s.text, 200).trim(); if (t) out.text = t;
+  const g = pick(s.gesture, GESTURES, null); if (g) out.gesture = g;
+  if (Array.isArray(s.anchor) && s.anchor.length === 2 && s.anchor.every(Number.isFinite)) out.anchor = [num(s.anchor[0], 0.5, -0.5, 1.5), num(s.anchor[1], 0.5, -0.5, 1.5)];
+  else { const a = pick(s.anchor, ANCHORS, null); if (a) out.anchor = a; }
+  const af = pick(s.after, ['stay', 'back', 'off'], null); if (af) out.after = af;
+  if (kind === 'pointer') { const k = pick(s.kind, HAND_KINDS, null); if (k) out.kind = k; }
   return out;
 }
 function cleanEvent(raw) {

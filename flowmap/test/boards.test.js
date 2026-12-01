@@ -385,3 +385,18 @@ test('studio links: a recorder opens one video without logging in, the link cann
   await mcp('delete_video', { board: made.board, video: made.video.id });
   assert.equal((await call('GET', `/api/studio/${encodeURIComponent(k)}`)).status, 404);
 });
+
+test('pointer options: gestures, anchors, after, and switching to the stick pointer are kept; bad values dropped', async () => {
+  const { sanitizeVideo } = await import('../shared/video.js');
+  const v = sanitizeVideo({ title: 'P', style: 'yapper', hand: { kind: 'stick' }, scenes: [], timeline: [
+    { t: 0, do: 'point', target: 'a', gesture: 'wiggle', anchor: 'bottom', after: 'stay' },
+    { t: 1, do: 'tap', target: 'a', gesture: 'bob', anchor: [0.2, 0.8] },
+    { t: 2, do: 'pointer', kind: 'hand' },
+    { t: 3, do: 'point', target: 'a', gesture: 'spin', anchor: 'middle-ish', after: 'later' },
+  ] });
+  assert.equal(v.hand.kind, 'stick');
+  assert.deepEqual([v.timeline[0].gesture, v.timeline[0].anchor, v.timeline[0].after], ['wiggle', 'bottom', 'stay']);
+  assert.deepEqual(v.timeline[1].anchor, [0.2, 0.8]);
+  assert.equal(v.timeline[2].kind, 'hand');
+  assert.equal(v.timeline[3].gesture, undefined); assert.equal(v.timeline[3].anchor, undefined); assert.equal(v.timeline[3].after, undefined);
+});
