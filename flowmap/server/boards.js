@@ -233,7 +233,7 @@ const LOOK_PROPS = {
   movable: { type: 'boolean', description: 'Can be dragged while the board is locked or presented' },
   locked: { type: 'boolean' },
 };
-const ITEM_SCHEMA = {
+export const ITEM_SCHEMA = {
   type: 'object',
   properties: { type: { type: 'string', enum: ITEM_TYPES.filter((t) => t !== 'ink') }, ...LOOK_PROPS, ref: { type: 'string', description: 'Your own name for this item so connections can point at it' } },
 };
@@ -379,10 +379,10 @@ function applyLinkStyle(l, c) {
 }
 const DESIGN_TIPS = 'Design every item yourself instead of relying on preset layouts; get_board returns a designCheck list of overlaps, items sticking out of frames and text that does not fit, so fix those. Design like a polished, tactile canvas, not a table: give each block breathing room (40px+ gaps), group related things inside a frame (style.shadow "sunk"), use shapes (pill or round) as soft labelled buttons, one accent colour per group from warm earthy tones (#e8b86b, #ff8a5c, #e07a5f, #c9a27e, #b8e04a, #2fb4a0, #ffb020; never blue or purple), big bold titles (style.font "xl", bold), quieter details (style.muted), a few stickers or clips, slight rotation on notes, and curved connections.';
 
-const CONN_SCHEMA = { type: 'object', properties: { from: { type: 'string', description: 'Item id or ref' }, to: { type: 'string' }, label: { type: 'string' }, ...LINK_STYLE_PROPS } };
+export const CONN_SCHEMA = { type: 'object', properties: { from: { type: 'string', description: 'Item id or ref' }, to: { type: 'string' }, label: { type: 'string' }, ...LINK_STYLE_PROPS } };
 const SLIDES_SCHEMA = { type: 'array', items: { type: 'string' }, description: 'Ids or refs of frames to add to the slide order, in order' };
 // put a design onto a board: a preset block (spec) and/or freely placed items, connections and slides
-function addInto(d, a, origin) {
+export function addInto(d, a, origin) {
   const refs = new Map(d.items.map((i) => [i.id, i]));
   const ids = [], named = {};
   if (a.spec) {

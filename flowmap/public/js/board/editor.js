@@ -23,6 +23,7 @@ import { cellValue, TABLE_TEMPLATES, TEMPLATE_LABEL, COL_TYPES, COL_LABEL, STAT_
 import { STAT_VIEWS, invoiceBody, invoiceText, nounOf, fmtCell } from './biz-ui.js';
 import { openShareDialog } from './share.js';
 import { openModal } from '../ui-common.js';
+import { autoVideo } from '/shared/video.js';
 
 const COLORS = ['', ...PALETTE];
 const ICON_STICKERS = ['arrow-right', 'arrow-left', 'arrow-up', 'arrow-down', 'arrow-up-right', 'mouse-pointer-click', 'pointer', 'check', 'x', 'circle-check', 'circle-x', 'star', 'flame', 'rocket', 'lightbulb', 'target', 'zap', 'trophy', 'crown', 'heart', 'thumbs-up', 'party-popper', 'sparkles', 'badge-check', 'circle-alert', 'circle-question-mark', 'info', 'trending-up', 'trending-down', 'banknote', 'clock', 'pin', 'flag', 'megaphone', 'bell', 'gift', 'eye', 'hand'].map((n) => `i:${n}`);
@@ -38,10 +39,10 @@ const TOOLS = [
   ['link', '🔗', 'Web link with preview', ''], ['media', '🎬', 'Video or post cards for research (YouTube, TikTok, Instagram…)', ''], ['asset', '🧩', 'My assets: designs you saved', ''], ['project', '📊', 'Live project from your tracker', ''], ['laser', 'i:spotlight', 'Laser pointer (X)', 'x'],
 ];
 
-export function createEditor(host, { board, share = null, onBack, onRenamed }) {
+export function createEditor(host, { board, share = null, onBack, onRenamed, player = false }) {
   // a shared link: "look" is locked, "tap" lets people tick and reveal on their own screen, "edit" saves to the board
   const access = share ? share.access || 'tap' : 'owner';
-  const readonly = !!share && access !== 'edit';
+  const readonly = player || (!!share && access !== 'edit'); // player: a video plays on a copy of the board
   const guest = !!share;
   let data = { v: 1, items: [], links: [], order: [], settings: {}, ...board.data };
   data.items ||= []; data.links ||= []; data.order ||= []; data.settings ||= {};
@@ -59,7 +60,7 @@ export function createEditor(host, { board, share = null, onBack, onRenamed }) {
   const staged = () => readonly || locked || root.classList.contains('presenting');
 
   // ---------- layout ----------
-  const root = h('div', { class: `bd${readonly ? ' readonly' : ''}` });
+  const root = h('div', { class: `bd${readonly ? ' readonly' : ''}${player ? ' player' : ''}` });
   host.append(root);
   const surfaceHost = h('div', { class: 'bd-canvas' });
   root.append(surfaceHost);
@@ -103,6 +104,7 @@ export function createEditor(host, { board, share = null, onBack, onRenamed }) {
     h('button', { class: 'btn icon', type: 'button', title: 'Floor, grid and snapping', onclick: (e) => boardLook(e.currentTarget) }, '🎨'),
     guest ? null : h('button', { class: 'btn bd-editonly', type: 'button', title: 'Share a link to this board', onclick: () => openShareDialog(board) }, '🔗', h('span', { class: 'lbl-txt' }, 'Share')),
     h('button', { class: 'btn bd-full', type: 'button', title: 'Full screen (F11)', onclick: () => toggleFull() }, '⛶'),
+    guest && !(data.videos || []).length ? null : h('button', { class: 'btn', type: 'button', title: 'Videos made from this board: a voice, captions and a hand that points and draws', onclick: (e) => videoPop(e.currentTarget) }, '🎬', h('span', { class: 'lbl-txt' }, 'Video')),
     h('button', { class: 'btn primary', type: 'button', title: 'Present: slides, laser, spotlight, pen', onclick: () => present() }, '▶', h('span', { class: 'lbl-txt' }, 'Present')));
   root.append(top);
   nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nameEl.blur(); } });
@@ -2363,6 +2365,34 @@ export function createEditor(host, { board, share = null, onBack, onRenamed }) {
     presenting = startPresenting({ root, sf, getData: () => data, els, byId, startId, readonly, saveSettings: (patch) => { Object.assign(data.settings, patch); save(); }, onEnd: () => { presenting = null; resetStage(); }, setToolLaser: () => setTool('laser') });
   }
 
+  // ---------- videos ----------
+  async function playVideo(id) {
+    const v = (data.videos || []).find((x) => x.id === id) || (data.videos || [])[0];
+    if (!v) return;
+    closePop();
+    const { openVideoPlayer } = await import('./video.js');
+    openVideoPlayer({ board: { ...board, data: structuredClone(data) }, video: v, share });
+  }
+  function videoPop(btn) {
+    const vids = data.videos || [];
+    const secs = (v) => Math.round(v.scenes.reduce((t, s) => t + Math.max(1.6, s.say.split(/\s+/).length / 2.6) + (s.hold || 0), 0));
+    openPop({ anchor: btn, title: '🎬 Videos', width: 360, body: h('div', { class: 'vpop' },
+      vids.length ? h('div', { class: 'vlist' }, vids.map((v) => h('div', { class: 'vrow' },
+        h('button', { type: 'button', class: 'vplay', title: 'Play', onclick: () => playVideo(v.id) }, '▶'),
+        h('div', { class: 'vmeta' }, h('b', null, v.title), h('small', null, `${v.style} · ${v.format} · ${v.scenes.length} scenes · ~${secs(v)} s`)),
+        readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: 'Delete this video', onclick: async () => {
+          if (!(await confirmDialog({ title: `Delete “${v.title}”?`, message: 'The video script is removed. The board stays as it is.', confirm: 'Delete', danger: true }))) return;
+          data.videos = (data.videos || []).filter((x) => x.id !== v.id); save(); videoPop(btn);
+        } }, '🗑')))) : h('p', { class: 'phint' }, 'No videos yet.'),
+      readonly ? null : h('div', { class: 'vmake' },
+        h('button', { type: 'button', class: 'btn sm primary', onclick: () => {
+          const v = autoVideo(data, { title: `${name} video` });
+          if (!v.scenes.length) { notify('Add slides (frames) or some notes and cards first', 'error'); return; }
+          data.videos = [...(data.videos || []), v]; save(); playVideo(v.id);
+        } }, '✨ Quick video from the slides'),
+        h('p', { class: 'phint' }, 'For a full video (your script, voice, the hand pointing, circling, drawing arrows and writing), ask your AI agent connected over MCP: “make_video on this board”. Styles: explainer, documentary, tutorial, reel (9:16).'))) });
+  }
+
   const ctx = { get share() { return share; }, readonly, source: (it) => sourceOf(it), candidates: (types) => data.items.filter((i) => types.includes(i.type)) };
   sf.setGround(data.settings.ground || 'dots');
   render();
@@ -2386,6 +2416,12 @@ export function createEditor(host, { board, share = null, onBack, onRenamed }) {
       sf.destroy(); root.remove();
     },
     present,
+    playVideo,
+    // what the video player drives
+    internals: {
+      sf, els, linkEls, byId, get data() { return data; },
+      moveItem(id, x, y) { const it = byId(id); if (!it) return; it.x = x; it.y = y; const el = els.get(id); if (el) { el.style.left = `${x}px`; el.style.top = `${y}px`; } if (it.type === 'ink') renderInk(it); renderLinks(); },
+    },
     // the phone's back button: undo the last "mode" first (typing, presenting, a menu, a selection)
     back() {
       if (editing) { document.activeElement?.blur?.(); return true; }

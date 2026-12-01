@@ -37,7 +37,7 @@ for (const [page, entry] of [['index.html', '/js/main.js'], ['share.html', '/js/
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('</head>', `  ${tags}\n</head>`));
 }
 // 2. the service worker keeps the app's files on the phone; a new deploy gets a new version
-const keep = walk(OUT).filter((f) => !/[\\/](vendor|download|\.well-known)[\\/]/.test(f) && !/\.(txt|map|apk)$/.test(f) && !f.endsWith(`${path.sep}sw.js`));
+const keep = walk(OUT).filter((f) => !/[\\/](vendor|download|hands|\.well-known)[\\/]/.test(f) && !/\.(txt|map|apk)$/.test(f) && !f.endsWith(`${path.sep}sw.js`));
 const hash = crypto.createHash('sha1');
 for (const f of keep.sort()) hash.update(f).update(fs.readFileSync(f));
 const version = hash.digest('hex').slice(0, 12);

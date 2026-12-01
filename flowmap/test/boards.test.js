@@ -290,3 +290,40 @@ test('a deleted board waits in Recently deleted: undo, other people, share links
   assert.ok(!(await call('GET', '/api/boards-deleted', null, A)).body.some((x) => x.id === b.id), 'erased for good');
   assert.equal((await call('POST', `/api/boards-deleted/${b.id}/restore`, null, A)).status, 404);
 });
+
+test('agents make narrated videos over MCP: items with refs, scenes, auto cut, edit, delete', async () => {
+  const { key } = (await call('POST', '/api/agent-keys', { name: 'video bot' }, A)).body;
+  const mcp = async (name, args) => {
+    const r = await fetch(`${BASE}/api/mcp/${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    const j = await r.json();
+    return j.result?.isError ? { error: j.result.content[0].text } : JSON.parse(j.result.content[0].text);
+  };
+  const made = await mcp('make_video', { board: 'Reel lab', title: 'Grow fast', style: 'reel',
+    items: [{ ref: 'hook', type: 'card', x: 0, y: 0, w: 400, h: 160, title: 'Hook' }, { ref: 'cta', type: 'card', x: 0, y: 220, w: 400, h: 160, title: 'Follow' }],
+    scenes: [
+      { say: 'Hook them fast.', camera: { target: 'hook' }, show: ['hook'], steps: [{ do: 'tap', target: 'hook' }, { do: 'circle', target: 'hook' }, { do: 'nonsense', target: 'hook' }] },
+      { say: 'Then ask them to follow.', show: ['cta'], steps: [{ do: 'arrow', target: 'hook', to: 'cta' }, { do: 'write', target: 'cta', text: 'now!' }, { do: 'point', target: 'ghost' }] },
+    ] });
+  assert.equal(made.video.format, '9:16', 'reels default to vertical');
+  assert.equal(made.video.scenes, 2);
+  assert.match(made.watch, /\?board=\d+&video=v/);
+  assert.ok(made.warnings?.[0].includes('ghost'), 'unknown targets are reported');
+  const read = await mcp('get_videos', { board: made.board, video: made.video.id });
+  const s0 = read.video.scenes[0];
+  assert.equal(s0.steps.length, 2, 'unknown actions are dropped');
+  assert.equal(s0.show[0], made.refs.hook, 'refs became real ids');
+  assert.equal(read.video.scenes[1].steps[0].to, made.refs.cta);
+  assert.equal(read.video.captions, 'words');
+  // the board keeps the video when the owner saves it from the editor
+  const b = (await call('GET', `/api/boards/${made.board}`, null, A)).body;
+  const saved = await call('PUT', `/api/boards/${made.board}`, { data: b.data, version: b.version }, A);
+  assert.equal(saved.status, 200);
+  assert.equal((await call('GET', `/api/boards/${made.board}`, null, A)).body.data.videos.length, 1);
+  const edited = await mcp('edit_video', { board: made.board, video: made.video.id, hand: { skin: 'dark' }, scene: { index: 2, say: 'Bye!', steps: [{ do: 'wave' }] } });
+  assert.equal(edited.video.scenes, 3);
+  const auto = await mcp('make_video', { board: made.board, auto: true, style: 'documentary' });
+  assert.ok(auto.video.scenes >= 1);
+  assert.equal((await mcp('get_videos', { board: made.board })).videos.length, 2);
+  assert.equal((await mcp('delete_video', { board: made.board, video: auto.video.id })).left, 1);
+  assert.ok((await mcp('make_video', { board: 'Empty one', scenes: [] })).error, 'nothing to make a video from');
+});

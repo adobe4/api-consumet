@@ -1,0 +1,154 @@
+// Video tools for AI agents connected over MCP: turn a board into a narrated video. The agent lays out the
+// visuals (its own items, or what is already on the board) and writes a script of scenes; FlowMap plays it in
+// the browser with a voice, captions, camera moves and an on-screen hand that points, taps, circles, draws,
+// writes and drags things around, like a screen recording of someone explaining with their hand.
+import { HttpError } from './models.js';
+import { findBoard, createBoard, saveBoard, addInto, lintBoard, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
+import { emptyBoard, bounds } from '../shared/board.js';
+import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, VIDEO_LIMITS } from '../shared/video.js';
+
+const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard(); } };
+const APP_URL = (process.env.PUBLIC_URL || 'https://flowmap-tau.vercel.app').replace(/\/$/, '');
+const watchUrl = (boardId, videoId) => `${APP_URL}/?board=${boardId}&video=${encodeURIComponent(videoId)}`;
+
+export const VIDEO_GUIDE = `VIDEOS: make_video turns a board into a narrated video that plays inside FlowMap (voice, captions, camera moves and an on-screen hand that points, taps, circles, underlines, draws arrows, writes words, drags things and shakes while talking). Build the visuals as items in the same call (give each a ref) or use what is on the board, then write scenes: say (the voiceover, 1-3 short sentences), camera.target (refs to frame), show (refs that pop in during this scene), steps (hand actions on refs). Styles: explainer (16:9, hand points and circles, arrows between ideas), documentary (calm, camera drift across images and notes, no hand, title and subtitle on key scenes), tutorial (numbered steps, the hand taps each step, check marks when done), reel (9:16, short punchy scenes of 2-4 seconds, big text items, word-by-word captions, hand shakes and points). Lay items out for the format: for 9:16 stack things vertically in a tall column; for 16:9 go left to right. Give the owner the watch link it returns.`;
+
+const STEP_SCHEMA = {
+  type: 'object',
+  properties: {
+    do: { type: 'string', enum: STEP_KINDS, description: 'point: hand moves to it and points. tap: points and taps (ripple). circle / underline / box / check / cross: hand draws that mark on it with a marker. arrow: draws an arrow from target to "to". draw: hand draws "points" (fractions 0-1 of the target box when target is given, else board coordinates). write: hand writes "text" in handwriting next to the target. drag: hand grabs the target and moves it to "to" (a ref or {x,y}). shake: the hand shakes for emphasis. wave: hand waves. highlight: the target glows. zoom: camera zooms to the target ("zoom" times closer). reveal / hide: make the target appear or disappear. pause: wait "ms". hand-off / hand-on: hide or show the hand.' },
+    target: { type: 'string', description: 'Item id or ref' },
+    to: { description: 'For arrow and drag: an item id/ref, or {x, y} on the board' },
+    points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'For draw: [[x,y], ...]' },
+    text: { type: 'string', description: 'For write: the words to handwrite (short)' },
+    color: { type: 'string', description: 'Marker colour, hex. Default warm red-orange' },
+    at: { type: 'number', description: 'Seconds after the scene starts. Leave out to run after the previous step.' },
+    ms: { type: 'number', description: 'How long the action takes, milliseconds' },
+    zoom: { type: 'number', description: 'For zoom: how much closer (1.5 = 50% closer)' },
+  },
+  required: ['do'],
+};
+const SCENE_SCHEMA = {
+  type: 'object',
+  properties: {
+    say: { type: 'string', description: 'Voiceover for this scene (also the captions). Short, spoken, natural.' },
+    title: { type: 'string', description: 'Optional big title on screen (intro, chapter, punchline)' },
+    subtitle: { type: 'string', description: 'Optional smaller line under the title' },
+    camera: { type: 'object', properties: { target: { description: 'Item id/ref or a list of them to frame; "all" for the whole board' }, zoom: { type: 'number', description: '1 = fit; 1.4 = closer' }, move: { type: 'string', enum: CAMERA_MOVES, description: 'glide (smooth move), cut (jump), drift (slow documentary push-in)' } } },
+    show: { type: 'array', items: { type: 'string' }, description: 'Items that pop in at the start of this scene (hidden until then)' },
+    hide: { type: 'array', items: { type: 'string' }, description: 'Items that disappear at the start of this scene' },
+    steps: { type: 'array', items: STEP_SCHEMA, description: `Hand and camera actions, up to ${VIDEO_LIMITS.steps}` },
+    hold: { type: 'number', description: 'Extra seconds to stay on the scene after the voice ends' },
+    keepInk: { type: 'boolean', description: 'Keep the marks drawn in the previous scene' },
+  },
+};
+const LOOK_PROPS = {
+  title: { type: 'string' },
+  style: { type: 'string', enum: VIDEO_STYLES },
+  format: { type: 'string', enum: VIDEO_FORMATS, description: '16:9 YouTube, 9:16 reels/TikTok/Shorts, 1:1 feed' },
+  voice: { type: 'object', properties: { lang: { type: 'string', description: 'Voice language, e.g. en-US, en-GB, sw (Swahili)' }, rate: { type: 'number', description: '0.5-2, 1 normal' }, pitch: { type: 'number' }, on: { type: 'boolean', description: 'false: silent with captions, for the owner to narrate' } } },
+  captions: { type: 'string', enum: CAPTIONS, description: 'line (a subtitle line), words (big word-by-word, for reels), off' },
+  hand: { type: 'object', properties: { kind: { type: 'string', enum: HAND_KINDS, description: 'hand (a real-looking pointing hand), cursor (mouse arrow), pen (hand holding a marker), custom (the owner\'s own pointer picture), none' }, skin: { type: 'string', enum: HAND_SKINS }, size: { type: 'number', description: 'Pixels, 50-320' }, side: { type: 'string', enum: ['right', 'left'], description: 'Which side the arm comes from' } } },
+};
+const BOARD_ARG = { type: 'string', description: 'Board id or name. A name that does not exist yet makes a new board with that name.' };
+
+async function boardFor(db, uid, ref, create = true) {
+  try { const r = await findBoard(db, uid, ref); return r; }
+  catch (e) { if (!create || /^\d+$/.test(String(ref ?? ''))) throw e; }
+  const b = await createBoard(db, uid, { name: String(ref || 'Video').slice(0, 80), icon: '🎬' });
+  return findBoard(db, uid, b.id);
+}
+const summary = (v) => ({ id: v.id, title: v.title, style: v.style, format: v.format, scenes: v.scenes.length, seconds: Math.round(videoMs(v) / 1000) });
+
+export const VIDEO_TOOLS = [
+  { name: 'make_video', description: `Make a narrated video on a board. ${VIDEO_GUIDE} Pass items (with refs) to build the visuals in the same call, placed at "at" (default: right of what is there; item x/y relative to it). Set auto=true to get a first cut from the board's slides instead of writing scenes. Pass replace (a video id) to rewrite an existing video.`,
+    input_schema: { type: 'object', properties: { board: BOARD_ARG, ...LOOK_PROPS,
+      items: { type: 'array', items: ITEM_SCHEMA, description: 'Visuals to add for the video (give each a ref to use in scenes)' },
+      connections: { type: 'array', items: CONN_SCHEMA },
+      at: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, description: 'Board position for the new items. {"x":0,"y":0} makes their x/y absolute.' },
+      scenes: { type: 'array', items: SCENE_SCHEMA },
+      auto: { type: 'boolean', description: 'Build scenes from the slides (frames) on the board' },
+      replace: { type: 'string', description: 'Id of a video on this board to replace' } }, required: ['board'] },
+    run: async ({ db, uid }, a) => {
+      const r = await boardFor(db, uid, a.board);
+      const d = parse(r.data);
+      d.videos ||= [];
+      let refs = {};
+      let added = [];
+      if (Array.isArray(a.items) && a.items.length) {
+        const b = bounds((d.items || []).filter((i) => i.type !== 'ink'));
+        const origin = a.at && Number.isFinite(a.at.x) && Number.isFinite(a.at.y) ? a.at : b ? { x: b.x1 + 300, y: b.y0 } : { x: 0, y: 0 };
+        const out = addInto(d, { items: a.items, connections: a.connections }, origin);
+        refs = out.refs; added = out.ids;
+      }
+      let v;
+      if (a.auto || !Array.isArray(a.scenes) || !a.scenes.length) {
+        v = autoVideo(d, { title: a.title, style: a.style, format: a.format });
+        if (!v.scenes.length) throw new HttpError(400, 'This board has nothing to make a video from yet. Pass items and scenes, or add slides (frames) first.');
+        Object.assign(v, sanitizeVideo({ ...v, ...pickLook(a), scenes: v.scenes }));
+      } else {
+        v = sanitizeVideo({ ...pickLook(a), scenes: a.scenes });
+      }
+      const unknown = resolveTargets(v, refs, new Set(d.items.map((i) => i.id)));
+      const old = a.replace ? d.videos.findIndex((x) => x.id === a.replace) : -1;
+      if (a.replace && old < 0) throw new HttpError(400, `No video "${a.replace}" on this board. Videos: ${d.videos.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
+      if (old >= 0) { v.id = a.replace; d.videos[old] = v; } else {
+        if (d.videos.length >= VIDEO_LIMITS.videos) throw new HttpError(400, `A board can keep ${VIDEO_LIMITS.videos} videos. Delete one first.`);
+        d.videos.push(v);
+      }
+      await saveBoard(db, uid, r.id, { data: d });
+      const check = added.length ? lintBoard(d, new Set(added)) : [];
+      return { board: r.id, name: r.name, video: summary(v), watch: watchUrl(r.id, v.id), added: added.length, refs,
+        ...(unknown.length ? { warnings: [`These targets are not on the board, so those actions are skipped: ${unknown.slice(0, 20).join(', ')}`] } : {}),
+        ...(check.length ? { designCheck: check.slice(0, 10) } : {}) };
+    } },
+  { name: 'get_videos', description: 'List the videos on a board, or read one video\'s full script (pass video).',
+    input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Video id or title' } }, required: ['board'] },
+    run: async ({ db, uid }, a) => {
+      const r = await findBoard(db, uid, a.board);
+      const vids = parse(r.data).videos || [];
+      if (!a.video) return { board: r.id, name: r.name, videos: vids.map((v) => ({ ...summary(v), watch: watchUrl(r.id, v.id) })) };
+      const v = vids.find((x) => x.id === a.video) || vids.find((x) => x.title.toLowerCase() === String(a.video).toLowerCase());
+      if (!v) throw new HttpError(400, `No video "${a.video}". Videos: ${vids.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
+      return { board: r.id, video: v, watch: watchUrl(r.id, v.id) };
+    } },
+  { name: 'edit_video', description: 'Change a video: its look (title, style, format, voice, captions, hand) and/or its scenes (pass scenes to replace them all, or scene with an index to replace one).',
+    input_schema: { type: 'object', properties: { board: { type: 'string' }, video: { type: 'string', description: 'Video id' }, ...LOOK_PROPS,
+      scenes: { type: 'array', items: SCENE_SCHEMA }, scene: { ...SCENE_SCHEMA, properties: { ...SCENE_SCHEMA.properties, index: { type: 'number', description: '0-based scene to replace; equal to the scene count adds one at the end' } } } }, required: ['board', 'video'] },
+    run: async ({ db, uid }, a) => {
+      const r = await findBoard(db, uid, a.board);
+      const d = parse(r.data);
+      const i = (d.videos || []).findIndex((x) => x.id === a.video);
+      if (i < 0) throw new HttpError(400, `No video "${a.video}" on this board`);
+      const cur = d.videos[i];
+      const scenes = Array.isArray(a.scenes) ? a.scenes : cur.scenes.slice();
+      if (a.scene && Number.isInteger(a.scene.index)) {
+        const k = Math.max(0, Math.min(scenes.length, a.scene.index));
+        const { index, ...sc } = a.scene;
+        scenes[k] = sc;
+      }
+      const v = sanitizeVideo({ ...cur, ...pickLook(a, cur), scenes, id: cur.id, updatedAt: new Date().toISOString() });
+      const unknown = resolveTargets(v, {}, new Set(d.items.map((x) => x.id)));
+      d.videos[i] = v;
+      await saveBoard(db, uid, r.id, { data: d });
+      return { board: r.id, video: summary(v), watch: watchUrl(r.id, v.id), ...(unknown.length ? { warnings: [`Not on the board (skipped): ${unknown.slice(0, 20).join(', ')}`] } : {}) };
+    } },
+  { name: 'delete_video', description: 'Delete a video from a board (the board itself stays).',
+    input_schema: { type: 'object', properties: { board: { type: 'string' }, video: { type: 'string' } }, required: ['board', 'video'] },
+    run: async ({ db, uid }, a) => {
+      const r = await findBoard(db, uid, a.board);
+      const d = parse(r.data);
+      const before = (d.videos || []).length;
+      d.videos = (d.videos || []).filter((x) => x.id !== a.video);
+      if (d.videos.length === before) throw new HttpError(400, `No video "${a.video}" on this board`);
+      await saveBoard(db, uid, r.id, { data: d });
+      return { board: r.id, deleted: a.video, left: d.videos.length };
+    } },
+];
+// the look fields an agent passed, merged over the current ones
+function pickLook(a, cur = {}) {
+  const o = {};
+  for (const k of ['title', 'style', 'format', 'captions']) if (a[k] !== undefined) o[k] = a[k];
+  for (const k of ['voice', 'hand']) if (a[k] && typeof a[k] === 'object') o[k] = { ...(cur[k] || {}), ...a[k] };
+  return o;
+}

@@ -59,7 +59,7 @@ async function enterApp(isNew) {
   requestAnimationFrame(() => { renderer.resize(); if (renderer.intro) renderer.intro(); else renderer.fit({ animate: false }); });
   updateAll();
   boot.classList.add('gone');
-  setMode(store_ls.get('flowmap.mode', 'tracker'));
+  setMode(new URLSearchParams(location.search).get('board') ? 'boards' : store_ls.get('flowmap.mode', 'tracker'));
   appReady();
   if (isNew || !store_ls.get('flowmap.seenHelp', false)) { store_ls.set('flowmap.seenHelp', true); setTimeout(openHelp, 400); }
   else if (renderer.replay) { maybeMorningReplay(); maybeWeekReview(); }

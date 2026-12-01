@@ -6,6 +6,7 @@
 // Item:  { id, type, x, y, w, h, rot, z, locked, title, text, color, style: {}, data: {}, anim: {} }
 // Link:  { id, from: { item } | { x, y }, to: { item } | { x, y }, label, style: { kind, path, dash, start, end, color, width, flow } }
 
+import { sanitizeVideos } from './video.js';
 export const ITEM_TYPES = ['note', 'card', 'text', 'shape', 'frame', 'flip', 'image', 'video', 'file', 'link', 'project', 'sticker', 'ink', 'checklist', 'prompt', 'hide', 'clip', 'media', 'arrow', 'habit', 'progress', 'table', 'stat', 'invoice'];
 export const SHAPES = ['rect', 'round', 'pill', 'ellipse', 'diamond', 'triangle', 'hexagon', 'star', 'arrow', 'bubble'];
 export const LINK_KINDS = ['line', 'tunnel', 'raised', 'drawn'];
@@ -98,6 +99,7 @@ export function sanitizeBoard(input) {
   }
   const order = (Array.isArray(b.order) ? b.order : []).filter((id) => idOk(id) && outItems.some((i) => i.id === id && i.type === 'frame'));
   const out = { v: 1, items: outItems, links: outLinks, order, settings: obj(b.settings) };
+  if (Array.isArray(b.videos) && b.videos.length) { try { out.videos = sanitizeVideos(b.videos); } catch (e) { throw new BoardError(e.message); } }
   if (JSON.stringify(out).length > LIMITS.total) throw new BoardError('This board is too large to save (over 2.5 MB). Move big images to links, or split the board.');
   return out;
 }
