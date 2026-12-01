@@ -4,7 +4,7 @@
 // with a marker, draws arrows, writes words, drags things and shakes a little while it talks.
 // Nothing here is saved: the board in the player is a copy.
 import { h } from '../util.js';
-import { handArt, HAND_TIPS, HAND_BOX, preloadHands, STICK_SRC, STICK_TIP, STICK_WRIST } from './hand.js';
+import { handArt, HAND_TIPS, HAND_WRISTS, HAND_BOX, preloadHands, STICK_SRC, STICK_TIP, STICK_PALM } from './hand.js';
 import { sayMs, sanitizeVideo } from '/shared/video.js';
 import { saveFile, onBack, inApp } from '../native.js';
 import { svgEl } from '../surface.js';
@@ -58,6 +58,11 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
 
   // the board, as a copy that is never saved
   const copy = structuredClone(board);
+  const bg = video.background || {};
+  if (bg.floor) copy.data = { ...copy.data, settings: { ...(copy.data?.settings || {}), ground: bg.floor } };
+  const themeBefore = document.documentElement.dataset.theme;
+  if (bg.theme) document.documentElement.dataset.theme = bg.theme;
+  if (bg.color) { frame.style.setProperty('--bg', bg.color); host.style.setProperty('--bg', bg.color); }
   const editor = createEditor(host, { board: copy, share, player: true });
   const E = editor.internals;
   const { sf } = E;
@@ -174,13 +179,23 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   // the stick pointer: a white cartoon glove on a chrome telescopic rod, held from outside the frame
   // (drawn in screen space). Three rod sections, thinner toward the glove, with rings where they slide.
   const stickSvg = svgEl('svg', { class: 'vp-stick' });
+  const sdefs = svgEl('defs', {}, stickSvg);
+  const chrome = [0, 1, 2].map((i) => {
+    const g = svgEl('linearGradient', { id: `vpchrome${i}${Math.random().toString(36).slice(2, 6)}`, gradientUnits: 'userSpaceOnUse' }, sdefs);
+    for (const [o, c] of [[0, '#5b6168'], [0.22, '#aab0b7'], [0.42, '#f6f8fa'], [0.6, '#c3c8ce'], [0.85, '#7b8188'], [1, '#4d5258']]) svgEl('stop', { offset: o, 'stop-color': c }, g);
+    return g;
+  });
+  const jointG = svgEl('radialGradient', { id: `vpjoint${Math.random().toString(36).slice(2, 6)}`, cx: '38%', cy: '34%', r: '70%' }, sdefs);
+  for (const [o, c] of [[0, '#ffffff'], [0.35, '#d3d7dc'], [0.8, '#7d838a'], [1, '#4a4f55']]) svgEl('stop', { offset: o, 'stop-color': c }, jointG);
   const stickShadow = svgEl('g', { class: 'vp-stick-sh' }, stickSvg);
   const shLine = svgEl('line', { 'stroke-linecap': 'round', stroke: '#000' }, stickShadow);
   const shImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX, href: STICK_SRC }, stickShadow);
-  const rod = [0, 1, 2].map(() => ({ edge: svgEl('line', { stroke: '#50565d', 'stroke-linecap': 'butt' }, stickSvg), body: svgEl('line', { stroke: '#aeb4bb', 'stroke-linecap': 'butt' }, stickSvg), shine: svgEl('line', { stroke: '#f2f5f8', 'stroke-linecap': 'butt' }, stickSvg) }));
-  const rings = [0, 1].map(() => svgEl('line', { stroke: '#3c4147', 'stroke-linecap': 'round' }, stickSvg));
-  const stickCap = svgEl('circle', { fill: '#2a2c2f' }, stickSvg);
+  // the glove first, then the rod over the back of it, ending in a ball joint in the middle of the hand
   const stickImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX, href: STICK_SRC }, stickSvg);
+  const rod = [0, 1, 2].map((i) => ({ edge: svgEl('line', { stroke: '#41464c', 'stroke-linecap': 'butt' }, stickSvg), body: svgEl('line', { stroke: `url(#${chrome[i].id})`, 'stroke-linecap': 'butt' }, stickSvg) }));
+  const rings = [0, 1].map(() => svgEl('line', { stroke: '#33373c', 'stroke-linecap': 'round' }, stickSvg));
+  const jointRing = svgEl('circle', { fill: '#3a3e43' }, stickSvg);
+  const jointBall = svgEl('circle', { fill: `url(#${jointG.id})` }, stickSvg);
   stickSvg.style.display = 'none';
   fx.append(shadowEl, handEl, stickSvg);
   const poseFor = (k) => (k === 'pen' ? 'pen' : k === 'cursor' ? 'cursor' : k === 'custom' ? 'custom' : k === 'stick' ? 'stick' : 'point');
@@ -207,7 +222,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const t = now();
     // a hand is never perfectly still: it breathes, and while the voice talks it nods and shakes a little
     hand.talk += ((talking && !paused ? 1 : 0) - hand.talk) * 0.06;
-    let rot = hand.rot + Math.sin(t / 1300) * 1.2 + hand.talk * (Math.sin(t * 0.0093) * 4.5 + Math.sin(t * 0.021) * 2);
+    let rot = hand.rot + Math.sin(t / 1300) * 0.8 + hand.talk * (Math.sin(t * 0.0093) * 2.4 + Math.sin(t * 0.021) * 1.1);
     let dx = Math.sin(t / 1700) * 2, dy = Math.sin(t / 1100) * 3 + hand.talk * Math.sin(t * 0.012) * 5;
     if (hand.shake) { rot += Math.sin(t * 0.04) * 11 * hand.shake; dx += Math.sin(t * 0.05) * 6 * hand.shake; }
     if (hand.wave) rot += Math.sin(t * 0.011) * 20 * hand.wave;
@@ -216,47 +231,57 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     if (onStick) { paintStick(p.x + dx, p.y + dy - hand.lift, rot); return; }
     const s = handPx(), k = s / HAND_BOX, w = s;
     const [tx0, ty] = HAND_TIPS[hand.pose] || HAND_TIPS.point;
+    const [wx0, wy] = HAND_WRISTS[hand.pose] || HAND_WRISTS.point;
     const left = video.hand.side === 'left';
-    const tx = left ? HAND_BOX - tx0 : tx0;
+    const tx = left ? HAND_BOX - tx0 : tx0, wx = left ? HAND_BOX - wx0 : wx0;
+    const r = ((left ? -rot : rot) * Math.PI) / 180;
+    // it turns from the wrist: the arm stays put and the finger tip moves (size changes still grow from the tip)
+    const vx = (wx - tx) * k * hand.scale, vy = (wy - ty) * k * hand.scale;
+    const mx = -(vx * Math.cos(r) - vy * Math.sin(r) - vx), my = -(vx * Math.sin(r) + vy * Math.cos(r) - vy);
     handEl.style.width = `${w}px`; handEl.style.height = `${s}px`;
     handEl.style.transformOrigin = `${tx * k}px ${ty * k}px`;
-    handEl.style.transform = `translate(${p.x - tx * k + dx}px, ${p.y - ty * k + dy - hand.lift}px) rotate(${left ? -rot : rot}deg) scale(${hand.scale}) ${left ? 'scaleX(-1)' : ''}`;
+    handEl.style.transform = `translate(${p.x - tx * k + dx + mx}px, ${p.y - ty * k + dy + my - hand.lift}px) rotate(${left ? -rot : rot}deg) scale(${hand.scale}) ${left ? 'scaleX(-1)' : ''}`;
     shadowEl.style.width = `${w}px`; shadowEl.style.height = `${s}px`;
     shadowEl.style.transformOrigin = handEl.style.transformOrigin;
-    shadowEl.style.transform = `translate(${p.x - tx * k + dx + 10 + hand.lift * 0.6}px, ${p.y - ty * k + dy + 16 + hand.lift * 0.4}px) rotate(${left ? -rot : rot}deg) ${left ? 'scaleX(-1)' : ''}`;
+    shadowEl.style.transform = `translate(${p.x - tx * k + dx + mx + 10 + hand.lift * 0.6}px, ${p.y - ty * k + dy + my + 16 + hand.lift * 0.4}px) rotate(${left ? -rot : rot}deg) scale(${hand.scale}) ${left ? 'scaleX(-1)' : ''}`;
   }
-  // the rod comes in from a holder below the frame's corner; the glove points along it, thumb up
-  const NAT = Math.atan2(STICK_TIP[1] - STICK_WRIST[1], STICK_TIP[0] - STICK_WRIST[0]);
+  // the rod comes in from a holder below the frame's corner and runs into the middle of the glove, where a
+  // metal joint holds it; the glove points along the rod, thumb up. The holder end never moves: when the tip
+  // moves (a tap, a wiggle), the rod pivots there.
+  const NAT = Math.atan2(STICK_TIP[1] - STICK_PALM[1], STICK_TIP[0] - STICK_PALM[0]);
   let stickAng = -Math.PI * 0.75;
   const setLine = (el, x1, y1, x2, y2, w) => { el.setAttribute('x1', x1); el.setAttribute('y1', y1); el.setAttribute('x2', x2); el.setAttribute('y2', y2); el.setAttribute('stroke-width', w); };
   function paintStick(tx, ty, sway) {
     const W = frame.clientWidth, H = frame.clientHeight;
     stickSvg.setAttribute('viewBox', `0 0 ${W} ${H}`); stickSvg.setAttribute('width', W); stickSvg.setAttribute('height', H);
     const left = video.hand.side === 'left';
-    const hx = left ? -H * 0.18 : W + H * 0.18, hy = H * 1.3;
-    const ang = Math.atan2(ty - hy, tx - hx) + (sway * Math.PI) / 360; // the way the glove points
+    const hx = left ? -H * 0.2 : W + H * 0.2, hy = H * 1.35;
+    const ang = Math.atan2(ty - hy, tx - hx) + (sway * Math.PI) / 540; // the way the glove points
     stickAng = ang;
     const flip = Math.cos(ang) < 0 ? -1 : 1; // pointing left: mirror the glove so the thumb stays on top
     const rot = ang - flip * NAT;
-    const s = handPx() * 0.6 * hand.scale, k = s / HAND_BOX;
+    const s = handPx() * 0.62 * hand.scale, k = s / HAND_BOX;
     const c = Math.cos(rot), sn = Math.sin(rot);
-    const vx = (STICK_WRIST[0] - STICK_TIP[0]) * k, vy = (STICK_WRIST[1] - STICK_TIP[1]) * k * flip;
-    const wx = tx + vx * c - vy * sn, wy = ty + vx * sn + vy * c; // where the rod meets the glove
+    const vx = (STICK_PALM[0] - STICK_TIP[0]) * k, vy = (STICK_PALM[1] - STICK_TIP[1]) * k * flip;
+    const jx = tx + vx * c - vy * sn, jy = ty + vx * sn + vy * c; // the joint, in the middle of the glove
     const ux = -Math.cos(ang), uy = -Math.sin(ang); // from the glove back toward the holder
-    const w0 = Math.max(4, s * 0.06), sec = H * 0.3, far = Math.hypot(W, H) * 2;
-    const pts = [[wx, wy], [wx + ux * sec, wy + uy * sec], [wx + ux * sec * 2, wy + uy * sec * 2], [wx + ux * far, wy + uy * far]];
+    const w0 = Math.max(5, s * 0.075), sec = H * 0.32, far = Math.hypot(W, H) * 2;
+    const pts = [[jx, jy], [jx + ux * sec, jy + uy * sec], [jx + ux * sec * 2, jy + uy * sec * 2], [jx + ux * far, jy + uy * far]];
     const nx = -uy, ny = ux;
     rod.forEach((seg, i) => {
-      const w = w0 * (1 + i * 0.35), [a, b] = [pts[i], pts[i + 1]];
-      setLine(seg.edge, a[0], a[1], b[0], b[1], w + 3);
+      const w = w0 * (1 + i * 0.3), [a, b] = [pts[i], pts[i + 1]];
+      setLine(seg.edge, a[0], a[1], b[0], b[1], w + 2.5);
       setLine(seg.body, a[0], a[1], b[0], b[1], w);
-      setLine(seg.shine, a[0] + nx * w * 0.2, a[1] + ny * w * 0.2, b[0] + nx * w * 0.2, b[1] + ny * w * 0.2, w * 0.28);
+      // the chrome shading runs across the rod
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, g = chrome[i];
+      g.setAttribute('x1', mx - nx * w / 2); g.setAttribute('y1', my - ny * w / 2); g.setAttribute('x2', mx + nx * w / 2); g.setAttribute('y2', my + ny * w / 2);
     });
-    rings.forEach((el, i) => { const [px0, py0] = pts[i + 1], w = w0 * (1 + (i + 1) * 0.35) * 1.45, L = w0 * 0.9; setLine(el, px0 - ux * L * 0.5, py0 - uy * L * 0.5, px0 + ux * L * 0.5, py0 + uy * L * 0.5, w); });
-    setLine(shLine, wx, wy, pts[3][0], pts[3][1], w0 * 1.3);
-    stickCap.setAttribute('cx', wx); stickCap.setAttribute('cy', wy); stickCap.setAttribute('r', w0 * 0.95);
+    rings.forEach((el, i) => { const [px0, py0] = pts[i + 1], w = w0 * (1 + (i + 1) * 0.3) * 1.5, L = w0 * 0.8; setLine(el, px0 - ux * L * 0.5, py0 - uy * L * 0.5, px0 + ux * L * 0.5, py0 + uy * L * 0.5, w); });
+    setLine(shLine, jx, jy, pts[3][0], pts[3][1], w0 * 1.4);
     const tf = `translate(${tx} ${ty}) rotate(${(rot * 180) / Math.PI}) scale(1 ${flip}) translate(${-STICK_TIP[0] * k} ${-STICK_TIP[1] * k}) scale(${k})`;
     stickImg.setAttribute('transform', tf);
+    jointRing.setAttribute('cx', jx); jointRing.setAttribute('cy', jy); jointRing.setAttribute('r', w0 * 1.08);
+    jointBall.setAttribute('cx', jx); jointBall.setAttribute('cy', jy); jointBall.setAttribute('r', w0 * 0.9);
     shImg.setAttribute('transform', tf); stickShadow.setAttribute('transform', `translate(${8 + hand.lift * 0.5} ${12 + hand.lift * 0.4})`);
   }
   requestAnimationFrame(handLoop);
@@ -296,14 +321,26 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   // "this one!": what the pointer does once it is there (the agent picks; point wiggles, tap presses by default)
   async function gesture(kind, r, ms) {
     const A = Math.max(6, handPx() * 0.06), tok = handTok, mine = () => tok === handTok;
-    if (kind === 'wiggle') await tween(ms ?? 480, (e) => { if (mine()) hand.ox = Math.sin(e * Math.PI * 6) * A * (1 - e * 0.7); }, r, (t) => t);
+    const stick = hand.pose === 'stick';
+    if (kind === 'wiggle') {
+      // the finger tip flicks left and right, the wrist stays (the stick pivots at its holder)
+      const deg = (A / (handPx() * 0.85)) * (180 / Math.PI);
+      await tween(ms ?? 480, (e) => { if (!mine()) return; const q = Math.sin(e * Math.PI * 6) * (1 - e * 0.7); if (stick) hand.ox = q * A; else hand.rot = q * deg; }, r, (t) => t);
+      if (mine()) hand.rot = 0;
+    } else if (kind === 'pulse') await tween(ms ?? 640, (e) => { if (mine()) hand.scale = 1 + Math.max(0, Math.sin(e * Math.PI * 4)) * 0.16; }, r, (t) => t);
+    else if (kind === 'knock') {
+      // tap-tap-tap on the board: the tip touches the surface three times (the stick's holder end stays put)
+      const ux = stick ? Math.cos(stickAng) : 0, uy = stick ? Math.sin(stickAng) : 0;
+      await tween(ms ?? 620, (e) => { if (!mine()) return; const q = Math.max(0, Math.sin(e * Math.PI * 6)); hand.scale = 1 - 0.08 * q; hand.lift = -3 * q; hand.ox = ux * A * 0.45 * q; hand.oy = uy * A * 0.45 * q; }, r, (t) => t);
+      if (mine()) hand.lift = 0;
+    }
     else if (kind === 'bob') await tween(ms ?? 560, (e) => { if (mine()) hand.oy = -Math.abs(Math.sin(e * Math.PI * 2)) * A * 1.3; }, r, (t) => t);
     else if (kind === 'nudge') {
       // poke along the way the finger points (up and a little left for the hand; along the stick for the stick)
       const ux = hand.pose === 'stick' ? Math.cos(stickAng) : -0.24, uy = hand.pose === 'stick' ? Math.sin(stickAng) : -1;
       await tween(ms ?? 520, (e) => { if (!mine()) return; const q = Math.max(0, Math.sin(e * Math.PI * 4)) * A; hand.ox = ux * q; hand.oy = uy * q; }, r, (t) => t);
     } else if ((kind === 'press' || kind === 'ripple') && mine()) await press(r, kind === 'ripple');
-    if (mine()) { hand.ox = 0; hand.oy = 0; }
+    if (mine()) { hand.ox = 0; hand.oy = 0; hand.scale = 1; }
   }
   // after pointing, a real hand drops back a little so people can see what it pointed at
   async function settle(r) {
@@ -390,7 +427,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     for (let i = 0; i <= 56; i++) { const t = -2.3 + (i / 56) * Math.PI * 2.12; const wob = 1 + 0.035 * Math.sin(3 * t + ph); out.push({ x: cx + Math.cos(t) * rx * wob, y: cy + Math.sin(t) * ry * wob }); }
     return out;
   }
-  const underlinePts = (b) => Array.from({ length: 22 }, (_, i) => ({ x: b.x - px(4) + (b.w + px(8)) * (i / 21), y: b.y + b.h + px(10) + Math.sin(i / 3.2) * px(2.5) + i * px(0.25) }));
+  const underlinePts = (b) => Array.from({ length: 22 }, (_, i) => ({ x: b.x - px(4) + (b.w + px(8)) * (i / 21), y: b.y + b.h + px(3) + Math.sin(i / 3.2) * px(2) + i * px(0.15) }));
   function boxPts(b) {
     const p = px(12), x0 = b.x - p, y0 = b.y - p, x1 = b.x + b.w + p, y1 = b.y + b.h + p, j = px(4);
     const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0 + px(6)]];
@@ -500,7 +537,10 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   // ---------- steps ----------
   async function step(st, r) {
     if (!alive(r)) return;
-    const b = st.target ? boxOf(st.target) : null;
+    const b0 = st.target ? boxOf(st.target) : null;
+    // marks on words hug the letters, not the (often much wider) text box
+    const tIt = st.target ? E.byId(st.target) : null;
+    const b = tIt?.type === 'text' ? inkBox(tIt) || b0 : b0;
     if (st.target && !b && !['pause', 'shake', 'wave', 'hand-off', 'hand-on'].includes(st.do)) return; // not on the board
     const color = st.color || INK;
     switch (st.do) {
@@ -769,6 +809,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     editor.destroy();
     root.remove();
     document.documentElement.classList.remove('vp-open');
+    if (bg.theme) { if (themeBefore) document.documentElement.dataset.theme = themeBefore; else delete document.documentElement.dataset.theme; }
     onClose?.();
   }
 

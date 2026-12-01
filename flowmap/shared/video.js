@@ -9,13 +9,18 @@ export const VIDEO_STYLES = ['explainer', 'documentary', 'tutorial', 'reel', 'ya
 // hand: a real-looking 3D hand. stick: a white cartoon glove on a chrome telescopic pointer stick, held from off screen
 export const HAND_KINDS = ['hand', 'stick', 'cursor', 'pen', 'custom', 'none'];
 // how the pointer shows "this one!" once it arrives: wiggle (quick left-right, like shaking a mouse cursor at
-// something), bob (pops up and down), press (pushes in like a tap), nudge (pokes toward it twice), still,
+// something), bob (pops up and down), press (pushes in like a tap), nudge (pokes toward it twice), pulse (grows
+// and shrinks at the tip), knock (tap-tap-tap on the board), still,
 // ripple (a ring on the screen)
-export const GESTURES = ['wiggle', 'bob', 'press', 'nudge', 'still', 'ripple'];
+export const GESTURES = ['wiggle', 'bob', 'press', 'nudge', 'pulse', 'knock', 'still', 'ripple'];
 // where on the target the pointer lands; or [fx, fy] fractions of the target box (0.5, 0.5 = the middle)
 export const ANCHORS = ['center', 'top', 'bottom', 'left', 'right', 'above', 'below', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 export const HAND_SKINS = ['light', 'medium', 'tan', 'brown', 'dark'];
 export const CAPTIONS = ['off', 'line', 'words'];
+// the video's background: the board floor pattern, light or dark, and an optional warm colour
+export const VIDEO_FLOORS = ['dots', 'grid', 'plain'];
+export const VIDEO_THEMES = ['light', 'dark'];
+export const BACKGROUND_COLORS = { paper: '#f3eee6', sand: '#eadfcd', clay: '#ead2bf', blush: '#f2dcd2', sage: '#dfe3d3', cream: '#faf6ee', charcoal: '#1d1c1a', espresso: '#2a211b', olive: '#2c2c22' };
 export const CAMERA_MOVES = ['glide', 'cut', 'drift', 'scroll'];
 // what the hand (or the video) can do inside a scene
 export const STEP_KINDS = ['scroll', 'clear', 'point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
@@ -99,6 +104,13 @@ function cleanScene(raw, i) {
     keepInk: !!s.keepInk,
   };
 }
+function cleanBackground(raw) {
+  const b = obj(raw), out = {};
+  const f = pick(b.floor, VIDEO_FLOORS, null); if (f) out.floor = f;
+  const t = pick(b.theme, VIDEO_THEMES, null); if (t) out.theme = t;
+  const c = BACKGROUND_COLORS[b.color] || color(b.color); if (c) out.color = c;
+  return Object.keys(out).length ? out : null;
+}
 export function sanitizeVideo(raw) {
   const v = obj(raw);
   const voice = obj(v.voice), hand = obj(v.hand);
@@ -120,6 +132,7 @@ export function sanitizeVideo(raw) {
     scenes: (Array.isArray(v.scenes) ? v.scenes : []).slice(0, VIDEO_LIMITS.scenes).map(cleanScene)
       .map((sc) => (sc.camera.move ? sc : { ...sc, camera: { ...sc.camera, move: style === 'yapper' ? 'scroll' : style === 'documentary' ? 'drift' : 'glide' } })),
     ...(timed ? { timeline } : {}),
+    ...(cleanBackground(v.background) ? { background: cleanBackground(v.background) } : {}),
     ...(Number.isFinite(v.duration) ? { duration: num(v.duration, 0, 1, 900) } : {}),
     ...(audio ? { audio } : {}),
     updatedAt: str(v.updatedAt, 30) || new Date().toISOString(),

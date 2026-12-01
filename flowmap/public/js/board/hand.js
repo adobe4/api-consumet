@@ -5,9 +5,11 @@
 // Everything sits in a 256×256 box; tip is where the hand "touches" (finger tip, pencil point, cursor point).
 export const HAND_BOX = 256;
 export const HAND_TIPS = { point: [100, 20], grab: [128, 127], pen: [39, 237], cursor: [40, 30], custom: [128, 128] };
+// the middle of the wrist: a hand turns from here, so the finger tip moves and the arm stays put
+export const HAND_WRISTS = { point: [151, 227], grab: [126, 226], pen: [139, 227], cursor: [120, 220], custom: [128, 240] };
 // the stick pointer's hand: a white cartoon glove (Fluent Emoji High Contrast "backhand index pointing right",
-// MIT, filled white), pointing right in the 256 box. Its finger tip, and where the rod is mounted (the wrist)
-export const STICK_TIP = [247, 108], STICK_WRIST = [36, 214];
+// MIT, filled white), pointing right in the 256 box. Its finger tip, and the middle of the hand where the rod is mounted
+export const STICK_TIP = [247, 108], STICK_PALM = [90, 148]; // the rod is mounted in the middle of the back of the hand
 export const STICK_SRC = '/hands/glove.svg';
 const SKIN_FILES = ['light', 'medium', 'tan', 'brown', 'dark'];
 
