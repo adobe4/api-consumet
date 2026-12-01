@@ -109,11 +109,65 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   }
   function moveItem(id, x, y) { E.moveItem(id, x, y); }
 
+  // ---------- board style: the board's own tactile look (cards, notes, finishes, shadows), shown as it is ----------
+  // Nothing animates in and loops stay still; whatever the hand is on lifts and floats, and settles back
+  // when the hand or the camera moves on. (Automatic entrances below are kept but switched off.)
+  const boardStyle = video.style === 'board';
+  const autoEnter = false; // the board style shows the board as it is: nothing animates in (kept off on purpose)
+  const scripted = new Set([...video.scenes.flatMap((s) => [...s.show, ...s.hide]),
+    ...(video.timeline || []).filter((e) => ['show', 'reveal', 'hide'].includes(e.do)).flatMap((e) => e.targets || [e.target]).filter(Boolean),
+    ...video.scenes.flatMap((s) => s.steps).concat(video.timeline || []).filter((e) => e.do === 'reveal' || e.do === 'hide').map((e) => e.target).filter(Boolean)]);
+  const autoPending = new Set();
+  let lastView = null;
+  function autoHideAll() {
+    lastView = null; settleLift();
+    if (!boardStyle || !autoEnter) return;
+    autoPending.clear();
+    for (const it of E.data.items) if (it.type !== 'ink' && !scripted.has(it.id)) { autoPending.add(it.id); setHidden(it.id, true); }
+  }
+  const viewOf = (f) => { const { W, H } = sf.size; return { x0: -f.tx / f.k, y0: -f.ty / f.k, x1: (W - f.tx) / f.k, y1: (H - f.ty) / f.k }; };
+  const overlap = (it, v) => { const ix = Math.max(0, Math.min(it.x + it.w, v.x1) - Math.max(it.x, v.x0)), iy = Math.max(0, Math.min(it.y + it.h, v.y1) - Math.max(it.y, v.y0)); return (ix * iy) / Math.max(1, it.w * it.h); };
+  function entranceFor(it, dir) {
+    if (it.anim?.in && it.anim.in !== 'none') return it.anim.in;
+    if (it.type === 'frame') return 'fade';
+    if (['image', 'sticker', 'media', 'link', 'video', 'clip'].includes(it.type)) return 'zoom';
+    if (['shape', 'progress', 'stat', 'arrow'].includes(it.type)) return 'pop';
+    const { dx, dy } = dir; // words, cards and notes arrive from the side the camera is heading to
+    if (Math.abs(dx) > Math.abs(dy) * 1.2) return dx > 0 ? 'slide-r' : 'slide';
+    return dy < 0 ? 'drop' : 'rise';
+  }
+  function revealIn(f, r, { animate = true, at = 0 } = {}) {
+    if (!boardStyle || !autoEnter || !f) return;
+    const v = viewOf(f), c = { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 };
+    const dir = lastView ? { dx: c.x - lastView.x, dy: c.y - lastView.y } : { dx: 0, dy: 1 };
+    lastView = c;
+    if (!autoPending.size) return;
+    const rowH = Math.max(40, (v.y1 - v.y0) / 8);
+    const due = E.data.items.filter((it) => autoPending.has(it.id) && overlap(it, v) >= 0.35)
+      .sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1) || Math.round(a.y / rowH) - Math.round(b.y / rowH) || a.x - b.x);
+    due.forEach((it, k) => {
+      autoPending.delete(it.id);
+      if (!animate) { setHidden(it.id, false); return; }
+      const go = () => { if (alive(r)) setHidden(it.id, false, entranceFor(it, dir)); };
+      const delay = at + Math.min(k, 10) * 120;
+      if (delay <= 0) go(); else sleep(delay, r).then(go);
+    });
+  }
+  let lifted = null;
+  function liftOn(id) {
+    if (!boardStyle || !id || lifted === id) return;
+    settleLift();
+    const it = E.byId(id), el = E.els.get(id);
+    if (!it || !el || it.type === 'frame' || it.type === 'ink') return;
+    el.dataset.vlift = '1'; lifted = id; // a data attribute: the board redraws class names now and then
+  }
+  function settleLift() { if (!lifted) return; const el = E.els.get(lifted); if (el) delete el.dataset.vlift; lifted = null; }
+
   // ---------- camera ----------
   function frameOf(cam) {
     let box = null;
     if (cam?.all || !cam?.target?.length) {
-      const its = E.data.items.filter((i) => i.type !== 'ink' && !hidden.has(i.id));
+      const its = E.data.items.filter((i) => i.type !== 'ink' && (!hidden.has(i.id) || autoPending.has(i.id)));
       if (!its.length) return null;
       box = its.reduce((b, i) => ({ x0: Math.min(b.x0, i.x), y0: Math.min(b.y0, i.y), x1: Math.max(b.x1, i.x + i.w), y1: Math.max(b.y1, i.y + i.h) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
     } else {
@@ -132,9 +186,11 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const from = { ...sf.cam };
     return tween(ms, (e) => sf.flyTo({ k: from.k + (to.k - from.k) * e, tx: from.tx + (to.tx - from.tx) * e, ty: from.ty + (to.ty - from.ty) * e }, 0), r);
   }
-  async function camera(cam, r, instant = false, sceneMs = 4000) {
+  async function camera(cam, r, instant = false, sceneMs = 4000, reveal = !instant) {
     const f = frameOf(cam);
     if (!f) return;
+    if (reveal) revealIn(f, r, { at: Math.round((cam?.move === 'cut' ? 0 : cam?.ms ?? (cam?.move === 'scroll' ? 900 : 1000)) * 0.55) });
+    if (!instant) settleLift();
     if (instant || cam?.move === 'cut') { sf.flyTo(f, 0); }
     else if (cam?.move === 'scroll') await scrollTo(f, r, cam.ms);
     else await camTween(f, cam?.ms ?? 1000, r);
@@ -377,7 +433,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const it = it0.type === 'text' ? inkBox(it0) || it0 : it0;
     // a wide picture is usually a wordmark logo: point at it from underneath, like words
     const wordmark = it.type === 'image' && it.w / Math.max(1, it.h) > 2.2;
-    const words = it.type === 'text' || wordmark || ((it.text || it.title) && it.type !== 'image');
+    // numbers count as words: a progress ring, a stat tile or a table is pointed at from just below
+    const words = it.type === 'text' || wordmark || ['progress', 'stat', 'table', 'checklist'].includes(it.type) || ((it.text || it.title) && it.type !== 'image');
     // the stick points at words from the side, like a presenter; the hand from just underneath
     const side = video.hand.side === 'left' ? -0.03 : 1.03;
     const def = hk === 'stick' && words ? [side, 0.55] : it.type === 'text' || wordmark ? [0.5, 1.02] : words ? [0.5, 0.93] : ANCH.center;
@@ -548,6 +605,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const b = tIt?.type === 'text' ? inkBox(tIt) || b0 : b0;
     if (st.target && !b && !['pause', 'shake', 'wave', 'hand-off', 'hand-on'].includes(st.do)) return; // not on the board
     const color = st.color || INK;
+    if (['point', 'tap', 'circle', 'underline', 'box', 'check', 'cross', 'arrow', 'write', 'highlight', 'shake'].includes(st.do) && st.target) liftOn(st.target);
     switch (st.do) {
       case 'point': { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r, st.ms); await gesture(st.gesture || 'wiggle', r); await after(st, r); break; }
       case 'tap': { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r, st.ms); await gesture(st.gesture || 'press', r); await after(st, r); break; }
@@ -580,7 +638,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
       case 'wave': { if (!hand.shown) { const c = sf.toWorld(sf.size.W * 0.6, sf.size.H * 0.55); await handTo(c.x, c.y, r); } await tween(200, (e) => { hand.wave = e; }, r); await sleep(st.ms ?? 1300, r); await tween(250, (e) => { hand.wave = 1 - e; }, r); break; }
       case 'highlight': { const el = E.els.get(st.target); el?.classList.add('v-glow'); await sleep(st.ms ?? 1500, r); el?.classList.remove('v-glow'); break; }
       case 'zoom': await camera({ target: [st.target], zoom: st.zoom || 1.4 }, r); break;
-      case 'scroll': { const f = frameOf({ target: [st.target] }); if (f) await scrollTo(f, r); break; }
+      case 'scroll': { const f = frameOf({ target: [st.target] }); if (f) { revealIn(f, r, { at: 500 }); settleLift(); await scrollTo(f, r); } break; }
       case 'reveal': setHidden(st.target, false, E.byId(st.target)?.anim?.in && E.byId(st.target).anim.in !== 'none' ? E.byId(st.target).anim.in : 'pop'); await sleep(450, r); break;
       case 'hide': setHidden(st.target, true); await sleep(250, r); break;
       case 'pause': await sleep(st.ms ?? 800, r); break;
@@ -631,6 +689,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     for (const id of new Set([...hidden, ...everShown])) setHidden(id, false);
     everShown.forEach((id) => setHidden(id, true));
     for (let j = 0; j < i; j++) { video.scenes[j].hide.forEach((id) => setHidden(id, true)); video.scenes[j].show.forEach((id) => setHidden(id, false)); }
+    autoHideAll();
+    for (let j = 0; j < i; j++) revealIn(frameOf(video.scenes[j].camera), run, { animate: false });
     capWords = []; paintCaption(); titleEl.hidden = true;
     hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; hand.ox = 0; hand.oy = 0; talking = false;
     hk = video.hand.kind; hand.pose = poseFor(hk); drawnPose = '';
@@ -671,6 +731,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
       else if (e.do === 'hide') (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, true));
       else if (e.do === 'clear') clearInk();
     }
+    autoHideAll();
+    for (const e of events) { if (e.t * 1000 > T) break; if (e.do === 'camera') revealIn(frameOf({ target: e.targets, all: e.all, zoom: e.zoom }), run, { animate: false }); }
     const sw = events.filter((e) => e.do === 'pointer' && e.kind && e.t * 1000 <= T).pop();
     hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; hand.ox = 0; hand.oy = 0; talking = false;
     hk = sw ? sw.kind : video.hand.kind; hand.pose = poseFor(hk); drawnPose = '';

@@ -1092,3 +1092,14 @@ html.vp-open, html.vp-open body { overflow: hidden; }
 .t-image.fin-none.stroked.sh-float .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)) drop-shadow(0 26px 26px rgba(20, 12, 6, 0.36)); }
 .vp-stick { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 2; }
 .vp-stick-sh { filter: brightness(0) blur(6px); opacity: .2; }
+
+/* ---------- board-style videos: entrances from any side, and the item the hand is on floats up ---------- */
+.bi.in-slide-r { animation: in-slide-r 0.8s var(--spring) both; }
+@keyframes in-slide-r { from { opacity: 0; translate: 60px 0; } }
+.bi.in-drop { animation: in-drop 0.8s var(--spring) both; }
+@keyframes in-drop { from { opacity: 0; translate: 0 -40px; } }
+.vp .bi { transition: scale .4s var(--spring), translate .4s var(--spring), box-shadow .4s ease, filter .4s ease; }
+.vp .bi[data-vlift] { scale: 1.045; translate: 0 -10px; z-index: 9999990 !important; box-shadow: 18px 30px 50px var(--sh-d), -6px -6px 18px var(--sh-l) !important; }
+.vp .bi.fin-none[data-vlift], .vp .bi.t-text[data-vlift], .vp .bi.t-sticker[data-vlift] { box-shadow: none !important; filter: drop-shadow(0 16px 18px rgba(20, 12, 6, .3)); }
+/* the board style shows the board as it is: no loop animations */
+.vs-board .bi:is(.lp-bounce, .lp-pulse, .lp-wiggle, .lp-float, .lp-spin, .lp-glow) { animation: none; }
