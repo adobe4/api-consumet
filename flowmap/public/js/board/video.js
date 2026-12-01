@@ -4,7 +4,7 @@
 // with a marker, draws arrows, writes words, drags things and shakes a little while it talks.
 // Nothing here is saved: the board in the player is a copy.
 import { h } from '../util.js';
-import { handArt, HAND_TIPS, HAND_BOX, preloadHands, flatSrc, FLAT_TIP, FLAT_WRIST } from './hand.js';
+import { handArt, HAND_TIPS, HAND_BOX, preloadHands, STICK_SRC, STICK_TIP, STICK_WRIST } from './hand.js';
 import { sayMs, sanitizeVideo } from '/shared/video.js';
 import { saveFile, onBack, inApp } from '../native.js';
 import { svgEl } from '../surface.js';
@@ -171,16 +171,16 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   let hk = video.hand.kind; // the agent can switch it mid-video with a "pointer" action
   const handEl = h('div', { class: 'vp-hand', hidden: true });
   const shadowEl = h('div', { class: 'vp-hand-shadow', hidden: true });
-  // the stick pointer: a flat hand on a wooden stick, held from outside the frame (drawn in screen space)
+  // the stick pointer: a white cartoon glove on a chrome telescopic rod, held from outside the frame
+  // (drawn in screen space). Three rod sections, thinner toward the glove, with rings where they slide.
   const stickSvg = svgEl('svg', { class: 'vp-stick' });
   const stickShadow = svgEl('g', { class: 'vp-stick-sh' }, stickSvg);
-  const shLine = svgEl('line', { 'stroke-linecap': 'round' }, stickShadow);
-  const shImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX }, stickShadow);
-  const stickOut = svgEl('line', { stroke: '#5b3a1f', 'stroke-linecap': 'round' }, stickSvg);
-  const stickWood = svgEl('line', { stroke: '#b9834a', 'stroke-linecap': 'round' }, stickSvg);
-  const stickShine = svgEl('line', { stroke: '#e2b47a', 'stroke-linecap': 'round', opacity: 0.8 }, stickSvg);
-  const stickCap = svgEl('circle', { fill: '#4a3020' }, stickSvg);
-  const stickImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX }, stickSvg);
+  const shLine = svgEl('line', { 'stroke-linecap': 'round', stroke: '#000' }, stickShadow);
+  const shImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX, href: STICK_SRC }, stickShadow);
+  const rod = [0, 1, 2].map(() => ({ edge: svgEl('line', { stroke: '#50565d', 'stroke-linecap': 'butt' }, stickSvg), body: svgEl('line', { stroke: '#aeb4bb', 'stroke-linecap': 'butt' }, stickSvg), shine: svgEl('line', { stroke: '#f2f5f8', 'stroke-linecap': 'butt' }, stickSvg) }));
+  const rings = [0, 1].map(() => svgEl('line', { stroke: '#3c4147', 'stroke-linecap': 'round' }, stickSvg));
+  const stickCap = svgEl('circle', { fill: '#2a2c2f' }, stickSvg);
+  const stickImg = svgEl('image', { width: HAND_BOX, height: HAND_BOX, href: STICK_SRC }, stickSvg);
   stickSvg.style.display = 'none';
   fx.append(shadowEl, handEl, stickSvg);
   const poseFor = (k) => (k === 'pen' ? 'pen' : k === 'cursor' ? 'cursor' : k === 'custom' ? 'custom' : k === 'stick' ? 'stick' : 'point');
@@ -190,7 +190,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   function paintHand() {
     if (drawnPose === hand.pose) return;
     drawnPose = hand.pose;
-    if (hand.pose === 'stick') { const src = flatSrc(video.hand.skin); stickImg.setAttribute('href', src); shImg.setAttribute('href', src); handEl.innerHTML = shadowEl.innerHTML = ''; return; }
+    if (hand.pose === 'stick') { handEl.innerHTML = shadowEl.innerHTML = ''; return; }
     shadowEl.innerHTML = handEl.innerHTML = `<svg viewBox="0 0 ${HAND_BOX} ${HAND_BOX}" width="100%" height="100%">${handArt(hand.pose, video.hand.skin, custom)}</svg>`;
   }
   // the hand's size follows the frame (a phone-sized frame gets a phone-sized finger)
@@ -225,26 +225,37 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     shadowEl.style.transformOrigin = handEl.style.transformOrigin;
     shadowEl.style.transform = `translate(${p.x - tx * k + dx + 10 + hand.lift * 0.6}px, ${p.y - ty * k + dy + 16 + hand.lift * 0.4}px) rotate(${left ? -rot : rot}deg) ${left ? 'scaleX(-1)' : ''}`;
   }
-  // the stick comes in from a holder below the frame's corner; the hand turns to point along it
-  const NAT = Math.atan2(FLAT_TIP[1] - FLAT_WRIST[1], FLAT_TIP[0] - FLAT_WRIST[0]);
+  // the rod comes in from a holder below the frame's corner; the glove points along it, thumb up
+  const NAT = Math.atan2(STICK_TIP[1] - STICK_WRIST[1], STICK_TIP[0] - STICK_WRIST[0]);
+  let stickAng = -Math.PI * 0.75;
+  const setLine = (el, x1, y1, x2, y2, w) => { el.setAttribute('x1', x1); el.setAttribute('y1', y1); el.setAttribute('x2', x2); el.setAttribute('y2', y2); el.setAttribute('stroke-width', w); };
   function paintStick(tx, ty, sway) {
     const W = frame.clientWidth, H = frame.clientHeight;
     stickSvg.setAttribute('viewBox', `0 0 ${W} ${H}`); stickSvg.setAttribute('width', W); stickSvg.setAttribute('height', H);
     const left = video.hand.side === 'left';
     const hx = left ? -H * 0.18 : W + H * 0.18, hy = H * 1.3;
-    const ang = Math.atan2(ty - hy, tx - hx) + (sway * Math.PI) / 360;
-    const rot = ang - NAT;
-    const s = handPx() * 0.62 * hand.scale, k = s / HAND_BOX;
+    const ang = Math.atan2(ty - hy, tx - hx) + (sway * Math.PI) / 360; // the way the glove points
+    stickAng = ang;
+    const flip = Math.cos(ang) < 0 ? -1 : 1; // pointing left: mirror the glove so the thumb stays on top
+    const rot = ang - flip * NAT;
+    const s = handPx() * 0.6 * hand.scale, k = s / HAND_BOX;
     const c = Math.cos(rot), sn = Math.sin(rot);
-    const wx0 = (FLAT_WRIST[0] - FLAT_TIP[0]) * k, wy0 = (FLAT_WRIST[1] - FLAT_TIP[1]) * k;
-    const wx = tx + wx0 * c - wy0 * sn, wy = ty + wx0 * sn + wy0 * c;
-    const ex = wx + (hx - tx) * 2, ey = wy + (hy - ty) * 2; // well past the frame edge
-    const sw = Math.max(5, s * 0.085);
-    const tf = `translate(${tx} ${ty}) rotate(${(rot * 180) / Math.PI}) translate(${-FLAT_TIP[0] * k} ${-FLAT_TIP[1] * k}) scale(${k})`;
-    for (const [el, width] of [[stickOut, sw + 4], [stickWood, sw], [shLine, sw]]) { el.setAttribute('x1', wx); el.setAttribute('y1', wy); el.setAttribute('x2', ex); el.setAttribute('y2', ey); el.setAttribute('stroke-width', width); }
-    const nx = -Math.sin(ang) * sw * 0.22, ny = Math.cos(ang) * sw * 0.22;
-    stickShine.setAttribute('x1', wx + nx); stickShine.setAttribute('y1', wy + ny); stickShine.setAttribute('x2', ex + nx); stickShine.setAttribute('y2', ey + ny); stickShine.setAttribute('stroke-width', sw * 0.28);
-    stickCap.setAttribute('cx', wx); stickCap.setAttribute('cy', wy); stickCap.setAttribute('r', sw * 0.85);
+    const vx = (STICK_WRIST[0] - STICK_TIP[0]) * k, vy = (STICK_WRIST[1] - STICK_TIP[1]) * k * flip;
+    const wx = tx + vx * c - vy * sn, wy = ty + vx * sn + vy * c; // where the rod meets the glove
+    const ux = -Math.cos(ang), uy = -Math.sin(ang); // from the glove back toward the holder
+    const w0 = Math.max(4, s * 0.06), sec = H * 0.3, far = Math.hypot(W, H) * 2;
+    const pts = [[wx, wy], [wx + ux * sec, wy + uy * sec], [wx + ux * sec * 2, wy + uy * sec * 2], [wx + ux * far, wy + uy * far]];
+    const nx = -uy, ny = ux;
+    rod.forEach((seg, i) => {
+      const w = w0 * (1 + i * 0.35), [a, b] = [pts[i], pts[i + 1]];
+      setLine(seg.edge, a[0], a[1], b[0], b[1], w + 3);
+      setLine(seg.body, a[0], a[1], b[0], b[1], w);
+      setLine(seg.shine, a[0] + nx * w * 0.2, a[1] + ny * w * 0.2, b[0] + nx * w * 0.2, b[1] + ny * w * 0.2, w * 0.28);
+    });
+    rings.forEach((el, i) => { const [px0, py0] = pts[i + 1], w = w0 * (1 + (i + 1) * 0.35) * 1.45, L = w0 * 0.9; setLine(el, px0 - ux * L * 0.5, py0 - uy * L * 0.5, px0 + ux * L * 0.5, py0 + uy * L * 0.5, w); });
+    setLine(shLine, wx, wy, pts[3][0], pts[3][1], w0 * 1.3);
+    stickCap.setAttribute('cx', wx); stickCap.setAttribute('cy', wy); stickCap.setAttribute('r', w0 * 0.95);
+    const tf = `translate(${tx} ${ty}) rotate(${(rot * 180) / Math.PI}) scale(1 ${flip}) translate(${-STICK_TIP[0] * k} ${-STICK_TIP[1] * k}) scale(${k})`;
     stickImg.setAttribute('transform', tf);
     shImg.setAttribute('transform', tf); stickShadow.setAttribute('transform', `translate(${8 + hand.lift * 0.5} ${12 + hand.lift * 0.4})`);
   }
@@ -289,7 +300,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     else if (kind === 'bob') await tween(ms ?? 560, (e) => { if (mine()) hand.oy = -Math.abs(Math.sin(e * Math.PI * 2)) * A * 1.3; }, r, (t) => t);
     else if (kind === 'nudge') {
       // poke along the way the finger points (up and a little left for the hand; along the stick for the stick)
-      const ux = hand.pose === 'stick' ? 0 : -0.24, uy = -1;
+      const ux = hand.pose === 'stick' ? Math.cos(stickAng) : -0.24, uy = hand.pose === 'stick' ? Math.sin(stickAng) : -1;
       await tween(ms ?? 520, (e) => { if (!mine()) return; const q = Math.max(0, Math.sin(e * Math.PI * 4)) * A; hand.ox = ux * q; hand.oy = uy * q; }, r, (t) => t);
     } else if ((kind === 'press' || kind === 'ripple') && mine()) await press(r, kind === 'ripple');
     if (mine()) { hand.ox = 0; hand.oy = 0; }
@@ -301,15 +312,44 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     const w = sf.toWorld(p.x + s * 0.18, p.y + s * 0.42);
     await handTo(w.x, w.y, r, 420);
   }
-  // where the finger lands on a thing: the middle by default (just under the words for text, so they stay
-  // readable), or the anchor the agent asked for; follows the item's own rotation
+  // where the finger lands on a thing: the middle of a picture; just under anything with words (text, a
+  // button, a card), so no letter is covered, or the anchor the agent asked for; follows the item's own rotation
   const ANCH = { center: [0.5, 0.5], top: [0.5, 0.12], bottom: [0.5, 0.88], left: [0.1, 0.5], right: [0.9, 0.5], above: [0.5, -0.06], below: [0.5, 1.04], 'top-left': [0.12, 0.12], 'top-right': [0.88, 0.12], 'bottom-left': [0.12, 0.88], 'bottom-right': [0.88, 0.88] };
-  function aim(id, anchor) {
-    const it = E.byId(id); if (!it) return null;
-    const [fx0, fy0] = Array.isArray(anchor) ? anchor : ANCH[anchor] || (it.type === 'text' ? [0.5, 0.9] : ANCH.center);
-    const lx = (fx0 - 0.5) * it.w, ly = (fy0 - 0.5) * it.h, a = ((it.rot || 0) * Math.PI) / 180;
-    return { x: it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), y: it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a) };
+  // where the letters of a text item really are (a text box is often much wider than its words)
+  function inkBox(it) {
+    if (it.rot) return null;
+    const el = E.els.get(it.id), t = el?.querySelector('.ed, .txt');
+    if (!t || !t.textContent.trim()) return null;
+    const rg = document.createRange(); rg.selectNodeContents(t);
+    const rc = rg.getBoundingClientRect(), o = sf.root.getBoundingClientRect();
+    if (!(rc.width > 0 && rc.height > 0)) return null;
+    const a = sf.toWorld(rc.left - o.left, rc.top - o.top), z = sf.toWorld(rc.right - o.left, rc.bottom - o.top);
+    // keep it inside the item (padding and line height can stick out a little)
+    const x0 = Math.max(it.x, a.x), y0 = Math.max(it.y, a.y), x1 = Math.min(it.x + it.w, z.x), y1 = Math.min(it.y + it.h, z.y);
+    return x1 > x0 && y1 > y0 ? { ...it, x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
   }
+  // never aim outside what the camera shows (a tip off the edge looks like a mistake)
+  function inFrame(p) {
+    const { W, H } = sf.size, q = sf.toScreen(p.x, p.y);
+    if (q.x < -W * 0.3 || q.x > W * 1.3 || q.y < -H * 0.3 || q.y > H * 1.3) return p; // the camera is not there yet
+    const c = sf.toWorld(Math.min(W * 0.93, Math.max(W * 0.07, q.x)), Math.min(H * 0.93, Math.max(H * 0.07, q.y)));
+    return c;
+  }
+  function aim(id, anchor) {
+    const it0 = E.byId(id); if (!it0) return null;
+    const it = it0.type === 'text' ? inkBox(it0) || it0 : it0;
+    // a wide picture is usually a wordmark logo: point at it from underneath, like words
+    const wordmark = it.type === 'image' && it.w / Math.max(1, it.h) > 2.2;
+    const words = it.type === 'text' || wordmark || ((it.text || it.title) && it.type !== 'image');
+    // the stick points at words from the side, like a presenter; the hand from just underneath
+    const side = video.hand.side === 'left' ? -0.03 : 1.03;
+    const def = hk === 'stick' && words ? [side, 0.55] : it.type === 'text' || wordmark ? [0.5, 1.02] : words ? [0.5, 0.93] : ANCH.center;
+    const [fx0, fy0] = Array.isArray(anchor) ? anchor : ANCH[anchor] || def;
+    const lx = (fx0 - 0.5) * it.w, ly = (fy0 - 0.5) * it.h, a = ((it.rot || 0) * Math.PI) / 180;
+    return inFrame({ x: it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), y: it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a) });
+  }
+  // after marking something, the pen lifts and the finger comes back to point at it (unless the next action has already taken the hand)
+  async function backTo(st, r) { const tok = handTok; await sleep(120, r); if (tok !== handTok || hk === 'none') return; const p = aim(st.target, st.anchor); if (p) await handTo(p.x, p.y, r, 320); }
   async function after(st, r) { if (st.after === 'back') await settle(r); else if (st.after === 'off') await handOff(r); }
 
   // ---------- marker ink (in board space, so it stays on the thing it marks when the camera moves) ----------
@@ -468,9 +508,9 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
       case 'tap': { const p = aim(st.target, st.anchor); await handTo(p.x, p.y, r, st.ms); await gesture(st.gesture || 'press', r); await after(st, r); break; }
       // a new pointer: the old one leaves the screen, the new one comes in with the next action
       case 'pointer': { if (st.kind && st.kind !== hk) { await handOff(r); hk = st.kind; hand.pose = poseFor(hk); drawnPose = ''; } break; }
-      case 'circle': await stroke(circlePts(b), r, { color, ms: st.ms }); break;
+      case 'circle': await stroke(circlePts(b), r, { color, ms: st.ms }); await backTo(st, r); break;
       case 'underline': await stroke(underlinePts(b), r, { color, ms: st.ms }); break;
-      case 'box': await stroke(boxPts(b), r, { color, ms: st.ms }); break;
+      case 'box': await stroke(boxPts(b), r, { color, ms: st.ms }); await backTo(st, r); break;
       case 'check': await stroke(checkPts(b), r, { color: st.color || '#2fae66', ms: st.ms ?? 520 }); break;
       case 'cross': { const s = Math.min(b.w, b.h) * 0.32, cx = b.x + b.w / 2, cy = b.y + b.h / 2; await stroke([{ x: cx - s, y: cy - s }, { x: cx + s, y: cy + s }], r, { color }); await stroke([{ x: cx + s, y: cy - s }, { x: cx - s, y: cy + s }], r, { color }); break; }
       case 'arrow': { const to = typeof st.to === 'string' ? boxOf(st.to) : st.to; if (b && to) await arrow(b, to, r, color); break; }

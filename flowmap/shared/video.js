@@ -6,7 +6,7 @@
 export const VIDEO_FORMATS = ['16:9', '9:16', '1:1'];
 // yapper: a TikTok talker pointing at a phone screen — no captions, a big finger, scrolling from screen to screen
 export const VIDEO_STYLES = ['explainer', 'documentary', 'tutorial', 'reel', 'yapper'];
-// hand: a real-looking 3D hand. stick: a flat 2D hand mounted on a wooden stick, held from outside the screen
+// hand: a real-looking 3D hand. stick: a white cartoon glove on a chrome telescopic pointer stick, held from off screen
 export const HAND_KINDS = ['hand', 'stick', 'cursor', 'pen', 'custom', 'none'];
 // how the pointer shows "this one!" once it arrives: wiggle (quick left-right, like shaking a mouse cursor at
 // something), bob (pops up and down), press (pushes in like a tap), nudge (pokes toward it twice), still,
