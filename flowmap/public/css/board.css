@@ -1026,8 +1026,8 @@ html.vp-open, html.vp-open body { overflow: hidden; }
 .vp-cap.cap-line span { background: rgba(20,18,16,.72); padding: .12em .02em; box-decoration-break: clone; -webkit-box-decoration-break: clone; color: rgba(255,255,255,.62); }
 .vp-cap.cap-line span.said { color: #fff; }
 .vp-cap.cap-line { line-height: 1.6; }
-.vp-cap.cap-words { bottom: 22%; font: 900 clamp(26px, 7.5cqi, 64px)/1.1 var(--font); text-transform: uppercase; letter-spacing: -.01em; -webkit-text-stroke: .06em #1a1714; paint-order: stroke fill; text-shadow: 0 .08em .25em rgba(0,0,0,.5); }
-.vp-cap.cap-words span { display: inline-block; margin: 0 .14em; }
+.vp-cap.cap-words { bottom: 9%; font: 900 clamp(26px, 7.5cqi, 64px)/1.1 var(--font); text-transform: uppercase; letter-spacing: -.01em; -webkit-text-stroke: .06em #1a1714; paint-order: stroke fill; text-shadow: 0 .08em .25em rgba(0,0,0,.5); }
+.vp-cap.cap-words span { display: inline-block; margin: 0 .24em; }
 .vp-cap.cap-words span.now { color: #ffc933; transform: scale(1.12) rotate(-2deg); transition: transform .12s; }
 /* titles */
 .vp-title { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); width: 86%; text-align: center; padding: 22px 26px; border-radius: 22px; background: rgba(26,23,20,.82); backdrop-filter: blur(8px); color: #fff; }
