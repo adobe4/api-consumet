@@ -381,7 +381,12 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     // the stick points at words from the side, like a presenter; the hand from just underneath
     const side = video.hand.side === 'left' ? -0.03 : 1.03;
     const def = hk === 'stick' && words ? [side, 0.55] : it.type === 'text' || wordmark ? [0.5, 1.02] : words ? [0.5, 0.93] : ANCH.center;
-    const [fx0, fy0] = Array.isArray(anchor) ? anchor : ANCH[anchor] || def;
+    let [fx0, fy0] = Array.isArray(anchor) ? anchor : ANCH[anchor] || def;
+    // the side of something very wide would put the glove off the screen: point from below instead
+    if (!anchor && hk === 'stick' && words) {
+      const edge = sf.toScreen(it.x + it.w * fx0, it.y), W = sf.size.W;
+      if (edge.x > W * 0.86 || edge.x < W * 0.14) [fx0, fy0] = it.type === 'text' ? [0.5, 1.02] : [0.5, 0.93];
+    }
     const lx = (fx0 - 0.5) * it.w, ly = (fy0 - 0.5) * it.h, a = ((it.rot || 0) * Math.PI) / 180;
     return inFrame({ x: it.x + it.w / 2 + lx * Math.cos(a) - ly * Math.sin(a), y: it.y + it.h / 2 + lx * Math.sin(a) + ly * Math.cos(a) });
   }
