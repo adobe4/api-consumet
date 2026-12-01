@@ -110,8 +110,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
   function moveItem(id, x, y) { E.moveItem(id, x, y); }
 
   // ---------- board style: the board's own tactile look (cards, notes, finishes, shadows), shown as it is ----------
-  // Nothing animates in and loops stay still; whatever the hand is on lifts and floats, and settles back
-  // when the hand or the camera moves on. (Automatic entrances below are kept but switched off.)
+  // Nothing animates in, loops stay still and nothing lifts when pointed at: only the hand and camera move.
+  // (Automatic entrances and lifting below are kept but switched off.)
   const boardStyle = video.style === 'board';
   const autoEnter = false; // the board style shows the board as it is: nothing animates in (kept off on purpose)
   const scripted = new Set([...video.scenes.flatMap((s) => [...s.show, ...s.hide]),
@@ -154,8 +154,9 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose,
     });
   }
   let lifted = null;
+  const autoLift = false; // nothing pops when pointed at (kept off on purpose)
   function liftOn(id) {
-    if (!boardStyle || !id || lifted === id) return;
+    if (!boardStyle || !autoLift || !id || lifted === id) return;
     settleLift();
     const it = E.byId(id), el = E.els.get(id);
     if (!it || !el || it.type === 'frame' || it.type === 'ink') return;
