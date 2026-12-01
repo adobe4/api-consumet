@@ -642,3 +642,18 @@ export async function sharedFile(q, tok, viewer, fileId) {
   if (!f) throw new HttpError(404, 'No such file');
   return f;
 }
+
+// ---------- studio: a recorder opens one video of one board with a signed, short-lived key ----------
+export async function studioBoard(q, s) {
+  const r = await q.get('SELECT * FROM boards WHERE id = ? AND user_id = ? AND deleted_at IS NULL', s.boardId, s.userId);
+  if (!r) throw new HttpError(404, 'This board is gone');
+  const data = parse(r.data);
+  const video = (data.videos || []).find((v) => v.id === s.videoId);
+  if (!video) throw new HttpError(404, 'This video is gone');
+  return { board: { id: r.id, name: r.name, icon: r.icon, version: r.version, data }, video };
+}
+export async function studioFile(q, s, fileId) {
+  const f = await q.get('SELECT id, name, mime, size, data FROM board_files WHERE id = ? AND board_id = ? AND user_id = ?', Number(fileId), s.boardId, s.userId);
+  if (!f) throw new HttpError(404, 'No such file');
+  return f;
+}

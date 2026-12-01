@@ -4,9 +4,10 @@ import { api } from '../api.js';
 
 const blobCache = new Map(); // fileId -> Promise<objectURL>
 export function fileUrl(fileId, share) {
-  const key = share ? `${share.token}:${fileId}` : String(fileId);
+  const key = share ? `${share.token || share.studio}:${fileId}` : String(fileId);
   if (!blobCache.has(key)) {
-    const url = share ? `/api/share/${share.token}/files/${fileId}?viewer=${encodeURIComponent(share.viewer)}` : `/api/board-files/${fileId}`;
+    // a studio link (a recorder) reads files with its signed key; a shared link with its viewer key
+    const url = share?.studio ? `/api/studio/${encodeURIComponent(share.studio)}/files/${fileId}` : share ? `/api/share/${share.token}/files/${fileId}?viewer=${encodeURIComponent(share.viewer)}` : `/api/board-files/${fileId}`;
     const p = (share ? fetch(url).then((r) => r.json()) : api('GET', url)).then((f) => {
       if (!f?.data) throw new Error(f?.error || 'File not available');
       const bin = atob(f.data), bytes = new Uint8Array(bin.length);

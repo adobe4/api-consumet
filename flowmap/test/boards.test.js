@@ -355,3 +355,33 @@ test('timeline videos: exact seconds, camera moves and zoom, no voice or caption
   const gone = await mcp('edit_video', { board: made.board, video: made.video.id, remove_audio: true });
   assert.equal(gone.video.audio, undefined);
 });
+
+test('studio links: a recorder opens one video without logging in, the link cannot log in, and it is checked', async () => {
+  const { key } = (await call('POST', '/api/agent-keys', { name: 'studio bot' }, A)).body;
+  const mcp = async (name, args) => {
+    const r = await fetch(`${BASE}/api/mcp/${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    const j = await r.json();
+    return j.result?.isError ? { error: j.result.content[0].text } : JSON.parse(j.result.content[0].text);
+  };
+  const made = await mcp('make_video', { board: 'Studio lab', title: 'Rec', style: 'yapper',
+    items: [{ ref: 'a', type: 'text', x: 0, y: 0, w: 400, h: 120, text: 'ONE' }, { ref: 'b', type: 'text', x: 4000, y: 0, w: 400, h: 120, text: 'TWO' }],
+    timeline: [{ t: 0, do: 'camera', target: 'a' }, { t: 1, do: 'camera', target: ['a', 'b'] }, { t: 2, do: 'camera', target: 'all' }], duration: 4 });
+  assert.match(made.record.record_url, /\/studio\.html\?k=/);
+  assert.match(made.record.command, /record\.mjs/);
+  assert.ok(made.warnings.some((w) => /whole board/.test(w)), 'warns when the camera shows everything');
+  assert.ok(made.warnings.some((w) => /far out/.test(w)), 'warns when the camera frames too wide');
+  const k = new URL(made.record.record_url).searchParams.get('k');
+  const open = await call('GET', `/api/studio/${encodeURIComponent(k)}`);
+  assert.equal(open.status, 200); assert.equal(open.body.video.id, made.video.id); assert.equal(open.body.board.id, made.board);
+  // the studio key is not a login
+  assert.equal((await call('GET', '/api/boards', null, k)).status, 401);
+  // a changed key is refused
+  const bad = k.slice(0, -3) + (k.endsWith('AAA') ? 'BBB' : 'AAA');
+  assert.equal((await call('GET', `/api/studio/${encodeURIComponent(bad)}`)).status, 410);
+  // record_link gives a fresh link for the newest video
+  const again = await mcp('record_link', { board: made.board });
+  assert.equal(again.video.id, made.video.id); assert.match(again.record_url, /studio\.html/);
+  // deleting the video closes the link
+  await mcp('delete_video', { board: made.board, video: made.video.id });
+  assert.equal((await call('GET', `/api/studio/${encodeURIComponent(k)}`)).status, 404);
+});

@@ -16,9 +16,11 @@ const easeIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const INK = '#ff4f2e';
 
-export function openVideoPlayer({ board, video: rawVideo, share = null, onClose }) {
+// studio: the clean stage a recorder captures (no controls, no start or end card, no device voice, the
+// audio is left to the recorder); it exposes window-level controls through the returned `studio` object.
+export function openVideoPlayer({ board, video: rawVideo, share = null, onClose, studio = false }) {
   const video = sanitizeVideo(rawVideo);
-  let format = video.format, captions = video.captions, voiceOn = video.voice.on;
+  let format = video.format, captions = video.captions, voiceOn = studio ? false : video.voice.on;
   // ---------- layout ----------
   const host = h('div', { class: 'vp-board' });
   const fx = h('div', { class: 'vp-fx' });
@@ -38,13 +40,13 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     capBtn, voiceBtn, fmtBtn, recBtn,
     h('button', { type: 'button', class: 'vb', title: 'Close (Esc)', onclick: () => close() }, '✕'));
   const head = h('div', { class: 'vp-head' }, h('b', null, `🎬 ${video.title}`), h('small', null, `${video.style} · ${video.timeline?.length ? 'timeline' : `${video.scenes.length} scene${video.scenes.length === 1 ? '' : 's'}`}`));
-  const root = h('div', { class: 'vp', role: 'dialog', 'aria-label': video.title }, head, stage, bar);
+  const root = h('div', { class: `vp${studio ? ' studio' : ''}`, role: 'dialog', 'aria-label': video.title }, head, stage, bar);
   document.body.append(root);
   document.documentElement.classList.add('vp-open');
 
   function fit() {
     const r = RATIO[format];
-    const W = stage.clientWidth - 16, H = stage.clientHeight - 16;
+    const W = stage.clientWidth - (studio ? 0 : 16), H = stage.clientHeight - (studio ? 0 : 16);
     let w = Math.min(W, H * r), hh = w / r;
     if (hh > H) { hh = H; w = hh * r; }
     frame.style.width = `${Math.floor(w)}px`; frame.style.height = `${Math.floor(hh)}px`;
@@ -71,7 +73,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     playBtn.textContent = p ? '▶' : '⏸';
     root.classList.toggle('is-paused', p);
     try { if (p) speechSynthesis.pause(); else speechSynthesis.resume(); } catch { /* no voice */ }
-    if (audioEl?.src && playing) { if (p) audioEl.pause(); else audioEl.play().catch(() => {}); }
+    if (audioEl?.src && playing && !studio) { if (p) audioEl.pause(); else audioEl.play().catch(() => {}); }
   }
   const alive = (r) => r === run;
   const sleep = (ms, r) => new Promise((res) => { const end = now() + ms; const tick = () => { if (!alive(r) || now() >= end) res(); else requestAnimationFrame(tick); }; tick(); });
@@ -358,7 +360,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     const t0 = now();
     const timer = () => { if (!alive(r) || gotWords) return; const i = Math.min(capWords.length - 1, Math.floor(((now() - t0) / est) * capWords.length)); if (i !== capAt) { capAt = i; paintCaption(); } if (i < capWords.length - 1) requestAnimationFrame(timer); };
     requestAnimationFrame(timer);
-    if (!voiceOn || !('speechSynthesis' in window) || !voices.length) return sleep(est, r).then(() => { capAt = capWords.length - 1; paintCaption(); });
+    if (!voiceOn || !('speechSynthesis' in window) || !voices.length) { talking = true; return sleep(est, r).then(() => { talking = false; capAt = capWords.length - 1; paintCaption(); }); }
     return new Promise((res) => {
       const u = new SpeechSynthesisUtterance(text);
       const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = video.voice.lang;
@@ -485,7 +487,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
   const lastAt = events.length ? events[events.length - 1].t * 1000 + 2500 : 0;
   const totalMs = () => (video.duration ? video.duration * 1000 : audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration * 1000 - (video.audio.offset || 0) * 1000 : lastAt);
   let tBase = 0;
-  const tnow = () => (audioEl && audioEl.src && !audioEl.paused ? audioEl.currentTime * 1000 - (video.audio.offset || 0) * 1000 : now() - tBase);
+  const tnow = () => (!studio && audioEl && audioEl.src && !audioEl.paused ? audioEl.currentTime * 1000 - (video.audio.offset || 0) * 1000 : now() - tBase);
   const chapters = () => { const c = events.filter((e) => e.do === 'camera'); return c.length ? c : [{ t: 0 }]; };
   function fire(e, r) {
     if (e.do === 'camera') return camera({ target: e.targets, all: e.all, zoom: e.zoom, move: e.move, ms: e.ms }, r, false, 3000);
@@ -518,7 +520,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     let idx = events.findIndex((e) => e.t * 1000 >= fromMs); if (idx < 0) idx = events.length;
     setPaused(false); playing = true; root.classList.add('is-playing');
     tBase = now() - fromMs;
-    if (audioEl?.src) { audioEl.currentTime = Math.max(0, fromMs / 1000 + (video.audio.offset || 0)); await audioEl.play().catch(() => {}); }
+    if (audioEl?.src && !studio) { audioEl.currentTime = Math.max(0, fromMs / 1000 + (video.audio.offset || 0)); await audioEl.play().catch(() => {}); }
+    talking = true; // a timeline is someone talking the whole way through: the hand sways a little
     await new Promise((done) => {
       const tick = () => {
         if (!alive(r)) return done();
@@ -534,7 +537,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
       tick();
     });
     if (!alive(r)) return;
-    audioEl?.pause();
+    audioEl?.pause(); talking = false;
     await handOff(r);
     playing = false; root.classList.remove('is-playing'); setPaused(true);
     showEnd(); onEnded?.();
@@ -554,7 +557,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     try { speechSynthesis?.cancel(); } catch { /* none */ }
     reset(i);
     setPaused(false); playing = true; root.classList.add('is-playing');
-    if (audioEl?.src && i === 0) { audioEl.currentTime = Math.max(0, video.audio.offset || 0); audioEl.play().catch(() => {}); }
+    if (audioEl?.src && i === 0 && !studio) { audioEl.currentTime = Math.max(0, video.audio.offset || 0); audioEl.play().catch(() => {}); }
     for (let k = i; k < video.scenes.length; k++) { if (!alive(r)) return; await scene(k, r); }
     if (!alive(r)) return;
     await handOff(r);
@@ -579,7 +582,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
   const endEl = h('div', { class: 'vp-end', hidden: true }, h('button', { type: 'button', class: 'btn primary', onclick: () => seek(0, true) }, '↺ Watch again'), h('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Close'));
   fx.append(startEl, endEl);
   startInfo();
-  const showEnd = () => { if (!recording) endEl.hidden = false; };
+  const showEnd = () => { if (!recording && !studio) endEl.hidden = false; };
+  if (studio) startEl.hidden = true;
 
   // ---------- recording to a file ----------
   let recording = null;
@@ -652,7 +656,31 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
   }
 
   loadVoices().then((v) => { voices = v; });
-  if (hk !== 'none') preloadHands(video.hand.skin);
+  const handsReady = hk !== 'none' ? preloadHands(video.hand.skin) : Promise.resolve();
   run++; if (timed) resetTimeline(0); else reset(0); current = -1; paintProgress();
-  return { close, play: () => toggle() };
+  return { close, play: () => toggle(), studio: studio ? studioApi() : null };
+
+  // what a recorder needs: wait until every picture and font is in, play once, know the length and the cues
+  function studioApi() {
+    const pictures = () => Promise.all([...host.querySelectorAll('img')].map((im) => (im.complete ? null : new Promise((res) => { im.addEventListener('load', res, { once: true }); im.addEventListener('error', res, { once: true }); setTimeout(res, 15000); }))));
+    const ready = (async () => {
+      await handsReady; await document.fonts?.ready;
+      // board pictures load from blobs a moment after the board draws
+      for (let k = 0; k < 3; k++) { await new Promise((res) => setTimeout(res, 400)); await pictures(); }
+      return true;
+    })();
+    const labelOf = (id) => { const it = id && E.byId(id); return it ? String(it.text || it.title || it.data?.name || it.type).replace(/\s+/g, ' ').slice(0, 60) : ''; };
+    const durationMs = () => Math.round(timed ? totalMs() : video.scenes.reduce((t, s) => t + Math.max(sayMs(s.say, video.voice.rate), 1600) + s.hold * 1000, 0));
+    return {
+      ready,
+      title: video.title, format, style: video.style,
+      size: () => ({ width: frame.clientWidth, height: frame.clientHeight }),
+      durationMs,
+      audio: video.audio ? { fileId: video.audio.fileId, name: video.audio.name || '', offset: video.audio.offset || 0 } : null,
+      audioData: async () => { if (!video.audio?.fileId) return null; const u = await fileUrl(video.audio.fileId, share); const b = await (await fetch(u)).blob(); const buf = new Uint8Array(await b.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000)); return { mime: b.type, base64: btoa(bin), offset: video.audio.offset || 0 }; },
+      cues: () => (timed ? events.map((e) => ({ t: e.t, do: e.do, target: (e.targets || [e.target]).filter(Boolean).map(labelOf).filter(Boolean) })) : video.scenes.map((s, i) => ({ scene: i + 1, say: s.say, title: s.title || '' }))),
+      play: () => new Promise((res) => { onEnded = () => { onEnded = null; res(true); }; startEl.hidden = true; endEl.hidden = true; playFrom(0); }),
+      frameEl: frame,
+    };
+  }
 }

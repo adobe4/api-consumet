@@ -8,7 +8,7 @@ const SKIN_FILES = ['light', 'medium', 'tan', 'brown', 'dark'];
 
 export const handSrc = (pose, skin) => `/hands/${pose}-${SKIN_FILES.includes(skin) ? skin : 'brown'}.png`;
 // load the pictures before the video starts, so the first move is not a blank hand
-export function preloadHands(skin) { for (const p of ['point', 'grab', 'pen']) { const i = new Image(); i.src = handSrc(p, skin); } }
+export function preloadHands(skin) { return Promise.all(['point', 'grab', 'pen'].map((p) => { const i = new Image(); i.src = handSrc(p, skin); return i.decode().catch(() => {}); })); }
 
 const esc = (s) => String(s).replace(/[<>&"]/g, '');
 const cursor = '<path d="M40 30 L40 196 L80 158 L108 226 L138 213 L110 148 L166 148 Z" fill="#fff" stroke="#1d1c1a" stroke-width="10" stroke-linejoin="round"/>';

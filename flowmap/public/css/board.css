@@ -1073,3 +1073,20 @@ html.vp-open, html.vp-open body { overflow: hidden; }
 .vplay { width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: linear-gradient(135deg, #ffb020, #ff6b2c); color: #1a0d04; font-size: 16px; padding-left: 3px; cursor: pointer; }
 .vmeta { flex: 1; min-width: 0; display: grid; } .vmeta b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .vmeta small { color: var(--muted); }
 .vmake { margin-top: 12px; display: grid; gap: 6px; }
+
+/* ---------- studio: the clean stage a recorder captures ---------- */
+.studio-page { margin: 0; background: #000; overflow: hidden; }
+.studio-msg { color: #d9cfc4; font: 600 16px var(--font, system-ui); text-align: center; margin-top: 40vh; }
+.vp.studio { background: #000; }
+.vp.studio .vp-head, .vp.studio .vp-bar, .vp.studio .vp-start, .vp.studio .vp-end, .vp.studio .vp-count, .vp.studio .vp-hint { display: none !important; }
+.vp.studio .vp-stage { position: fixed; inset: 0; padding: 0; display: grid; place-items: center; }
+.vp.studio .vp-frame { border-radius: 0; box-shadow: none; }
+
+/* cut-out pictures (logos, PNGs with a clear background): stroke and shadow follow the picture's own shape, like a sticker */
+.bi.t-image.fin-none.stroked { outline: none; }
+.t-image.fin-none .img { overflow: visible; }
+.t-image.fin-none.stroked .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)); }
+.t-image.fin-none.sh-raised .img img { filter: drop-shadow(0 10px 12px rgba(20, 12, 6, 0.32)); }
+.t-image.fin-none.sh-float .img img { filter: drop-shadow(0 26px 26px rgba(20, 12, 6, 0.36)); }
+.t-image.fin-none.stroked.sh-raised .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)) drop-shadow(0 10px 12px rgba(20, 12, 6, 0.32)); }
+.t-image.fin-none.stroked.sh-float .img img { filter: drop-shadow(var(--sw) 0 0 var(--sc)) drop-shadow(calc(var(--sw) * -1) 0 0 var(--sc)) drop-shadow(0 var(--sw) 0 var(--sc)) drop-shadow(0 calc(var(--sw) * -1) 0 var(--sc)) drop-shadow(0 26px 26px rgba(20, 12, 6, 0.36)); }

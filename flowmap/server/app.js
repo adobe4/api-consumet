@@ -1,6 +1,6 @@
 // FlowMap JSON API. Runs inside the local Node server (server/index.js) and as a Vercel function (api/index.js).
 import crypto from 'node:crypto';
-import { hashPassword, verifyPassword, signToken, verifyToken, makeLimiter, encryptJson, decryptJson, newAgentKey, hashAgentKey, AGENT_PREFIX } from './auth.js';
+import { hashPassword, verifyPassword, signToken, verifyToken, signStudio, verifyStudio, makeLimiter, encryptJson, decryptJson, newAgentKey, hashAgentKey, AGENT_PREFIX } from './auth.js';
 import { RES, HttpError, fromRow, toCols, readWorld, loadWorld, ownedProjectIds, deleteProjects, deleteUser, insertSql, noteOut } from './models.js';
 import { simulate, alerts, suggestions } from '../shared/engine.js';
 import { buildTemplate, TEMPLATES } from '../shared/templates.js';
@@ -9,7 +9,7 @@ import { designStep, DIRECTIONS } from './design.js';
 import { linkPreview } from './preview.js';
 import { sanitizeBoard } from '../shared/board.js';
 import { handleMcp, runBrain, runBoardAI, runBoardEdit, AI_PROVIDERS, aiKeyList, aiChain, publicKey, testAi, cfgOfKey, listModels, bestModel, withFallback } from './brain.js';
-import { listBoards, getBoard, boardOut, createBoard, seedBoards, saveBoard, setBoardFlags, deleteBoard, listDeleted, restoreBoard, eraseDeleted, purgeDeleted, duplicateBoard, addFile, getFile, shareInfo, setShare, resetShare, removeViewer, shareMeta, openShare, saveShared, sharedFile } from './boards.js';
+import { listBoards, getBoard, boardOut, createBoard, seedBoards, saveBoard, setBoardFlags, deleteBoard, listDeleted, restoreBoard, eraseDeleted, purgeDeleted, duplicateBoard, addFile, getFile, shareInfo, setShare, resetShare, removeViewer, shareMeta, openShare, saveShared, sharedFile, studioBoard, studioFile } from './boards.js';
 import { generateBoard } from '../shared/board.js';
 
 const safeJson = (s) => { try { return JSON.parse(s); } catch { return {}; } };
@@ -31,7 +31,7 @@ export function createApp({ db, secret, openSignup = true, cronSecret = '', yout
     return { id: u.id, email: u.email, name: u.name, settings: settingsOf(u), hasAiKey: keys.length > 0, aiKeys: keys.map(publicKey), hasYoutubeKey: !!s.youtubeKey };
   };
   const todayOf = (u, q) => (DAY.test(q || '') ? q : dayIn(settingsOf(u).tz));
-  const ctxFor = (u, source = 'you') => ({ db, uid: u.id, tz: settingsOf(u).tz, settings: settingsOf(u), youtubeKey: secretsOf(u).youtubeKey || youtubeKey, source });
+  const ctxFor = (u, source = 'you') => ({ db, uid: u.id, tz: settingsOf(u).tz, settings: settingsOf(u), youtubeKey: secretsOf(u).youtubeKey || youtubeKey, source, studioKey: (boardId, videoId) => signStudio(secret, { userId: u.id, boardId, videoId }) });
   const clientIp = (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || '?';
 
   async function userFromAgentKey(key) {
@@ -440,6 +440,10 @@ export function createApp({ db, secret, openSignup = true, cronSecret = '', yout
   route('POST', '/api/share/:token/open', async ({ params, body, req }) => openShare(db, params.token, body, { tryPassword: () => authLimit(`share:${clientIp(req)}:${params.token}`) }), { auth: false });
   route('PUT', '/api/share/:token/board', async ({ params, body }) => saveShared(db, params.token, body), { auth: false });
   route('GET', '/api/share/:token/files/:fid', async ({ params, query }) => sharedFile(db, params.token, query.get ? query.get('viewer') : query.viewer, params.fid), { auth: false });
+  // studio: a recorder (an agent's headless browser) opens one video with a signed key that expires in a few hours
+  const studioOf = (key) => { const st = verifyStudio(secret, key); if (!st) throw new HttpError(410, 'This studio link has expired. Ask the agent for a new one (record_link).'); return st; };
+  route('GET', '/api/studio/:key', async ({ params }) => studioBoard(db, studioOf(params.key)), { auth: false });
+  route('GET', '/api/studio/:key/files/:fid', async ({ params }) => studioFile(db, studioOf(params.key), params.fid), { auth: false });
 
   route('DELETE', '/api/notes/:id', async ({ user, params }) => {
     await db.run('DELETE FROM notes WHERE id = ? AND user_id = ?', Number(params.id), user.id);

@@ -41,6 +41,29 @@ export function signToken(secret, userId) {
   return `${body}.${sig}`;
 }
 
+// A studio link lets a recorder (an agent's headless browser) open one video of one board for a few hours,
+// without logging in. It is signed like a login token but carries no `uid`, so it can never log anyone in.
+export const STUDIO_HOURS = 6;
+export function signStudio(secret, { userId, boardId, videoId }) {
+  const body = b64({ sp: 'studio', su: userId, sb: boardId, sv: String(videoId), exp: Math.floor(Date.now() / 1000) + STUDIO_HOURS * 3600 });
+  return `${body}.${crypto.createHmac('sha256', secret).update(`studio.${body}`).digest('base64url')}`;
+}
+export function verifyStudio(secret, key) {
+  if (typeof key !== 'string' || key.length > 600) return null;
+  const [body, sig] = key.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', secret).update(`studio.${body}`).digest();
+  const given = Buffer.from(sig, 'base64url');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    if (p.sp !== 'studio' || !Number.isInteger(p.su) || !Number.isInteger(p.sb) || p.exp < Date.now() / 1000) return null;
+    return { userId: p.su, boardId: p.sb, videoId: String(p.sv) };
+  } catch {
+    return null;
+  }
+}
+
 export function verifyToken(secret, token) {
   if (typeof token !== 'string') return null;
   const [body, sig] = token.split('.');
