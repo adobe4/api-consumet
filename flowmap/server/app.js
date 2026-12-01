@@ -467,6 +467,7 @@ export function createApp({ db, secret, openSignup = true, cronSecret = '', yout
       if (Date.now() - started > 240000) { report.push({ user: user.id, skipped: 'time limit' }); continue; }
       const item = { user: user.id };
       try { const n = await purgeDeleted(db, user.id); if (n) item.erasedBoards = n; } catch (e) { item.purgeError = e.message; }
+      await db.run("DELETE FROM video_takes WHERE user_id = ? AND expires_at < datetime('now')", user.id).catch(() => {});
       try { item.scans = (await scanAll(db, user.id, ctxFor(user))).length; } catch (e) { item.scanError = e.message; }
       const s = settingsOf(user), chain = aiChain(s, secretsOf(user));
       if (s.aiDaily && chain.length) {

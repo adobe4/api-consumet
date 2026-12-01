@@ -291,7 +291,7 @@ test('a deleted board waits in Recently deleted: undo, other people, share links
   assert.equal((await call('POST', `/api/boards-deleted/${b.id}/restore`, null, A)).status, 404);
 });
 
-test('agents make narrated videos over MCP: items with refs, scenes, auto cut, edit, delete', async () => {
+test('agents set up video takes over MCP (not kept on the board): items with refs, scenes, auto cut, edit, delete', async () => {
   const { key } = (await call('POST', '/api/agent-keys', { name: 'video bot' }, A)).body;
   const mcp = async (name, args) => {
     const r = await fetch(`${BASE}/api/mcp/${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
@@ -306,7 +306,8 @@ test('agents make narrated videos over MCP: items with refs, scenes, auto cut, e
     ] });
   assert.equal(made.video.format, '9:16', 'reels default to vertical');
   assert.equal(made.video.scenes, 2);
-  assert.match(made.watch, /\?board=\d+&video=v/);
+  assert.equal(made.watch, undefined, 'no watch links: FlowMap is the stage, not a video library');
+  assert.match(made.record.record_url, /studio\.html\?k=/);
   assert.ok(made.warnings?.[0].includes('ghost'), 'unknown targets are reported');
   const read = await mcp('get_videos', { board: made.board, video: made.video.id });
   const s0 = read.video.scenes[0];
@@ -314,11 +315,13 @@ test('agents make narrated videos over MCP: items with refs, scenes, auto cut, e
   assert.equal(s0.show[0], made.refs.hook, 'refs became real ids');
   assert.equal(read.video.scenes[1].steps[0].to, made.refs.cta);
   assert.equal(read.video.captions, 'words');
-  // the board keeps the video when the owner saves it from the editor
+  // the take is not kept on the board: only its visuals are; and a board saved with videos drops them
   const b = (await call('GET', `/api/boards/${made.board}`, null, A)).body;
-  const saved = await call('PUT', `/api/boards/${made.board}`, { data: b.data, version: b.version }, A);
+  assert.equal(b.data.videos, undefined);
+  assert.ok(b.data.items.some((i) => i.id === made.refs.hook));
+  const saved = await call('PUT', `/api/boards/${made.board}`, { data: { ...b.data, videos: [{ id: 'old1', title: 'Old', scenes: [] }] }, version: b.version }, A);
   assert.equal(saved.status, 200);
-  assert.equal((await call('GET', `/api/boards/${made.board}`, null, A)).body.data.videos.length, 1);
+  assert.equal((await call('GET', `/api/boards/${made.board}`, null, A)).body.data.videos, undefined);
   const edited = await mcp('edit_video', { board: made.board, video: made.video.id, hand: { skin: 'dark' }, scene: { index: 2, say: 'Bye!', steps: [{ do: 'wave' }] } });
   assert.equal(edited.video.scenes, 3);
   const auto = await mcp('make_video', { board: made.board, auto: true, style: 'documentary' });

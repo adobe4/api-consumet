@@ -1,7 +1,7 @@
-// Video tools for AI agents connected over MCP: turn a board into a narrated video. The agent lays out the
-// visuals (its own items, or what is already on the board) and writes a script of scenes; FlowMap plays it in
-// the browser with a voice, captions, camera moves and an on-screen hand that points, taps, circles, draws,
-// writes and drags things around, like a screen recording of someone explaining with their hand.
+// Video tools for AI agents connected over MCP. FlowMap is the stage, not a video library: the agent lays out
+// the visuals on a board and writes a take (scenes or a timeline); the studio acts it out (camera moves and an
+// on-screen hand that points, taps, circles, draws, writes and drags things) and the agent's recorder captures
+// it into an MP4, which the agent finishes in its own editor. A take is kept only until it is recorded.
 import { HttpError } from './models.js';
 import { findBoard, createBoard, saveBoard, addInto, addFile, lintBoard, itemFromSpec, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
 import { fetchImage, fetchAudio } from './preview.js';
@@ -10,16 +10,32 @@ import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard(); } };
 const APP_URL = (process.env.PUBLIC_URL || 'https://flowmap-tau.vercel.app').replace(/\/$/, '');
-const watchUrl = (boardId, videoId) => `${APP_URL}/?board=${boardId}&video=${encodeURIComponent(videoId)}`;
+// takes live in their own table for a day (each use keeps them a day longer), never on the board
+export const TAKE_HOURS = 24;
+const parseTake = (row) => { try { return JSON.parse(row.data); } catch { return null; } };
+async function listTakes(db, uid, boardId) {
+  const rows = await db.all("SELECT id, data FROM video_takes WHERE user_id = ? AND board_id = ? AND expires_at > datetime('now') ORDER BY created_at", uid, boardId);
+  return rows.map(parseTake).filter(Boolean);
+}
+async function saveTake(db, uid, boardId, v) {
+  await db.run(`INSERT INTO video_takes (id, user_id, board_id, data, expires_at) VALUES (?, ?, ?, ?, datetime('now', '+${TAKE_HOURS} hours'))
+    ON CONFLICT(id) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at WHERE video_takes.user_id = excluded.user_id`, v.id, uid, boardId, JSON.stringify(v));
+}
+async function findTake(db, uid, boardId, idOrTitle, { newest = false } = {}) {
+  const takes = await listTakes(db, uid, boardId);
+  const v = idOrTitle ? takes.find((x) => x.id === idOrTitle) || takes.find((x) => x.title.toLowerCase() === String(idOrTitle).toLowerCase()) : newest ? takes[takes.length - 1] : null;
+  if (!v) throw new HttpError(400, `No take${idOrTitle ? ` "${idOrTitle}"` : ''} on this board (takes are kept ${TAKE_HOURS} hours, until recorded). Takes: ${takes.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}. Make one with make_video.`);
+  return v;
+}
 // FlowMap is the stage: the agent records what plays there into an MP4, then edits it in its own tools
 const recordOf = (ctx, boardId, videoId) => {
   if (!ctx.studioKey) return undefined;
   const url = `${APP_URL}/studio.html?k=${ctx.studioKey(boardId, videoId)}`;
-  return { record_url: url, recorder: `${APP_URL}/tools/record.mjs`, command: `curl -sO ${APP_URL}/tools/record.mjs && node record.mjs "${url}" video.mp4`, expires_in_hours: 6,
+  return { record_url: url, recorder: `${APP_URL}/tools/record.mjs`, command: `curl -sO ${APP_URL}/tools/record.mjs && node record.mjs "${url}" video.mp4`, expires_in_hours: 6, take_kept_hours: TAKE_HOURS,
     how: 'Needs Node 18+, Playwright (npm i playwright; npx playwright install chromium) and ffmpeg. It plays the video in a headless browser and captures it frame by frame (smooth, exact timing) into an MP4 (add --png frames/ for a PNG sequence). To try another background without changing the video, add &floor=dots|grid|plain&theme=light|dark&color=<name or hex> to the record_url. Next to it, video.cues.json lists every action with its second, to sync your edit in Remotion, HyperFrames or any editor. The studio link opens only this video and expires; get a new one with record_link.' };
 };
 
-export const VIDEO_GUIDE = `VIDEOS: FlowMap is a stage for screen-recorded videos. make_video sets up what plays on a board, every make_video returns a record_url, and you record it to an MP4 with the recorder (see record_link) and then finish the edit in your own tools (Remotion, HyperFrames, ffmpeg). What plays inside FlowMap (voice, camera moves and an on-screen hand that points, taps, circles, underlines, draws arrows, writes words, drags things, scrolls the screen and shakes while talking). Build the visuals as items in the same call (give each a ref) or use what is on the board, then write scenes: say (the voiceover), camera.target (refs to frame), show (refs that pop in), steps (hand actions on refs). Pictures: add image items with an https url (logos, screenshots, product photos, animated GIFs; a web page link gives its preview picture), FlowMap keeps a copy; or use add_image. Styles: yapper (DEFAULT for TikTok/Reels talking videos: someone pointing at a phone screen; 9:16, no captions, big finger, the hand scrolls from screen to screen), explainer (16:9, hand points, circles, arrows between ideas), documentary (calm drift, no hand, titles), tutorial (numbered steps, taps and check marks), reel (9:16 with word-by-word captions). For yapper and reels: ONE idea per screen. Stack the screens in one tall column (each about 560 wide by 900 tall, 300+ gap between them) so the camera scrolls down to each; per screen use one big picture or logo plus 2-5 huge words (size 60-110, bold, display or round font), never sentences or paragraphs, because viewers do not pause to read. The voice does the explaining, the screen only shows the punchline. Short spoken scenes (1-2 sentences), point at or tap the thing being talked about, circle the key number. Pictures: prefer REAL assets over emojis or drawn shapes: real logos and brand icons (cdn.simpleicons.org/<brand>, api.iconify.design/logos/<name>.svg), real PNGs with a clear background, real GIFs (a direct .gif media link), real screenshots and photos; show pictures clean and serious by default: finish none, shadow flat, no stroke. Never put a stroke or a shadow on logos, wordmarks, money notes, screenshots or documents. A sticker stroke (strokeW 6-10) or a soft shadow is only for an odd cut-out object that gets lost on the background, at most one or two per video. Camera: keep it close. Frame one idea at a time and move to the next; do not zoom out so far that everything shows at once (it spoils what comes next and the words get tiny), zoom out only a little to reveal the one thing next to it. BEFORE make_video, ask the owner which background they want (floor dots/grid/plain, light or dark, an optional warm colour like paper, sand, clay, cream, charcoal, espresso; say what the board uses now) unless they already said, and pass it as background. Build with the board's own features, not only text and pictures: frames as screens, cards, notes, stickers, shapes (pill buttons, ellipses, stars, speech bubbles, arrows), checklists, progress bars, stat tiles, tables, connections/arrows between items, paper clips, pins and tape, link previews, and hide items (covers to reveal). Read video_help for every action and timing. Record the video and give the owner the MP4, plus the watch link.`;
+export const VIDEO_GUIDE = `VIDEOS: FlowMap is the STAGE for screen-recorded videos, not a place to keep or watch them. make_video sets up a take (what plays on a board), returns a record_url, and you record it to an MP4 with the recorder (see record_link), then finish the edit in your own tools (Remotion, HyperFrames, ffmpeg) and give the owner the MP4. Takes are not saved on the board and disappear after a day. What plays inside FlowMap (voice, camera moves and an on-screen hand that points, taps, circles, underlines, draws arrows, writes words, drags things, scrolls the screen and shakes while talking). Build the visuals as items in the same call (give each a ref) or use what is on the board, then write scenes: say (the voiceover), camera.target (refs to frame), show (refs that pop in), steps (hand actions on refs). Pictures: add image items with an https url (logos, screenshots, product photos, animated GIFs; a web page link gives its preview picture), FlowMap keeps a copy; or use add_image. Styles: yapper (DEFAULT for TikTok/Reels talking videos: someone pointing at a phone screen; 9:16, no captions, big finger, the hand scrolls from screen to screen), explainer (16:9, hand points, circles, arrows between ideas), documentary (calm drift, no hand, titles), tutorial (numbered steps, taps and check marks), reel (9:16 with word-by-word captions). For yapper and reels: ONE idea per screen. Stack the screens in one tall column (each about 560 wide by 900 tall, 300+ gap between them) so the camera scrolls down to each; per screen use one big picture or logo plus 2-5 huge words (size 60-110, bold, display or round font), never sentences or paragraphs, because viewers do not pause to read. The voice does the explaining, the screen only shows the punchline. Short spoken scenes (1-2 sentences), point at or tap the thing being talked about, circle the key number. Pictures: prefer REAL assets over emojis or drawn shapes: real logos and brand icons (cdn.simpleicons.org/<brand>, api.iconify.design/logos/<name>.svg), real PNGs with a clear background, real GIFs (a direct .gif media link), real screenshots and photos; show pictures clean and serious by default: finish none, shadow flat, no stroke. Never put a stroke or a shadow on logos, wordmarks, money notes, screenshots or documents. A sticker stroke (strokeW 6-10) or a soft shadow is only for an odd cut-out object that gets lost on the background, at most one or two per video. Camera: keep it close. Frame one idea at a time and move to the next; do not zoom out so far that everything shows at once (it spoils what comes next and the words get tiny), zoom out only a little to reveal the one thing next to it. BEFORE make_video, ask the owner which background they want (floor dots/grid/plain, light or dark, an optional warm colour like paper, sand, clay, cream, charcoal, espresso; say what the board uses now) unless they already said, and pass it as background. Build with the board's own features, not only text and pictures: frames as screens, cards, notes, stickers, shapes (pill buttons, ellipses, stars, speech bubbles, arrows), checklists, progress bars, stat tiles, tables, connections/arrows between items, paper clips, pins and tape, link previews, and hide items (covers to reveal). Read video_help for every action and timing. Record the take and give the owner the MP4.`;
 
 const STEP_SCHEMA = {
   type: 'object',
@@ -123,7 +139,7 @@ async function storeImages(db, uid, boardId, d, ids) {
 const summary = (v) => ({ id: v.id, title: v.title, style: v.style, format: v.format, ...(v.timeline ? { mode: 'timeline', events: v.timeline.length } : { scenes: v.scenes.length }), seconds: Math.round(videoMs(v) / 1000), ...(v.audio ? { audio: v.audio.name || 'yes' } : {}) });
 
 export const VIDEO_TOOLS = [
-  { name: 'make_video', description: `Make a narrated video on a board. ${VIDEO_GUIDE} Pass items (with refs) to build the visuals in the same call, placed at "at" (default: right of what is there; item x/y relative to it). Set auto=true to get a first cut from the board's slides instead of writing scenes. Pass replace (a video id) to rewrite an existing video.`,
+  { name: 'make_video', description: `Set up a video take on a board, to record. ${VIDEO_GUIDE} Pass items (with refs) to build the visuals in the same call, placed at "at" (default: right of what is there; item x/y relative to it). Set auto=true to get a first cut from the board's slides instead of writing scenes. Pass replace (a take id) to rewrite a take.`,
     input_schema: { type: 'object', properties: { board: BOARD_ARG, ...LOOK_PROPS,
       items: { type: 'array', items: ITEM_SCHEMA, description: 'Visuals to add for the video (give each a ref to use in scenes)' },
       connections: { type: 'array', items: CONN_SCHEMA },
@@ -133,12 +149,11 @@ export const VIDEO_TOOLS = [
       duration: { type: 'number', description: 'Video length in seconds (default: the audio length, or the last action + 2 s)' },
       ...AUDIO_PROPS,
       auto: { type: 'boolean', description: 'Build scenes from the slides (frames) on the board' },
-      replace: { type: 'string', description: 'Id of a video on this board to replace' } }, required: ['board'] },
+      replace: { type: 'string', description: 'Id of a take on this board to rewrite' } }, required: ['board'] },
     run: async (ctx, a) => {
       const { db, uid } = ctx;
       const r = await boardFor(db, uid, a.board);
       const d = parse(r.data);
-      d.videos ||= [];
       let refs = {};
       let added = [];
       if (Array.isArray(a.items) && a.items.length) {
@@ -162,16 +177,13 @@ export const VIDEO_TOOLS = [
       const wide = cameraChecks(v, d);
       const audio = await storeAudio(db, uid, r.id, a);
       if (audio) v.audio = audio;
-      const old = a.replace ? d.videos.findIndex((x) => x.id === a.replace) : -1;
-      if (a.replace && old < 0) throw new HttpError(400, `No video "${a.replace}" on this board. Videos: ${d.videos.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
-      if (old >= 0) { v.id = a.replace; d.videos[old] = v; } else {
-        if (d.videos.length >= VIDEO_LIMITS.videos) throw new HttpError(400, `A board can keep ${VIDEO_LIMITS.videos} videos. Delete one first.`);
-        d.videos.push(v);
-      }
-      await saveBoard(db, uid, r.id, { data: d });
+      if (a.replace) v.id = (await findTake(db, uid, r.id, a.replace)).id;
+      else if ((await listTakes(db, uid, r.id)).length >= VIDEO_LIMITS.videos) throw new HttpError(400, `A board holds ${VIDEO_LIMITS.videos} takes at a time. Delete one (delete_video) or wait a day.`);
+      if (added.length) await saveBoard(db, uid, r.id, { data: d }); // the visuals belong to the board; the take does not
+      await saveTake(db, uid, r.id, v);
       const check = added.length ? lintBoard(d, new Set(added)) : [];
       const warnings = [...(unknown.length ? [`These targets are not on the board, so those actions are skipped: ${unknown.slice(0, 20).join(', ')}`] : []), ...imgNotes, ...wide];
-      return { board: r.id, name: r.name, video: summary(v), watch: watchUrl(r.id, v.id), record: recordOf(ctx, r.id, v.id), added: added.length, refs,
+      return { board: r.id, name: r.name, video: summary(v), record: recordOf(ctx, r.id, v.id), added: added.length, refs,
         ...(warnings.length ? { warnings } : {}),
         ...(check.length ? { designCheck: check.slice(0, 10) } : {}) };
     } },
@@ -195,18 +207,16 @@ export const VIDEO_TOOLS = [
   { name: 'video_help', description: 'The full guide to FlowMap videos: every action with its options and how long it takes, the camera, timelines with exact seconds, audio, styles and how to lay a board out for a video. Read it before planning a video.',
     input_schema: { type: 'object', properties: {} },
     run: async () => ({ guide: VIDEO_HELP }) },
-  { name: 'get_videos', description: 'List the videos on a board, or read one video\'s full script (pass video).',
+  { name: 'get_videos', description: `List the takes waiting to be recorded on a board (kept ${TAKE_HOURS} hours), or read one take's full script (pass video).`,
     input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Video id or title' } }, required: ['board'] },
     run: async (ctx, a) => {
       const { db, uid } = ctx;
       const r = await findBoard(db, uid, a.board);
-      const vids = parse(r.data).videos || [];
-      if (!a.video) return { board: r.id, name: r.name, videos: vids.map((v) => ({ ...summary(v), watch: watchUrl(r.id, v.id) })) };
-      const v = vids.find((x) => x.id === a.video) || vids.find((x) => x.title.toLowerCase() === String(a.video).toLowerCase());
-      if (!v) throw new HttpError(400, `No video "${a.video}". Videos: ${vids.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
-      return { board: r.id, video: v, watch: watchUrl(r.id, v.id), record: recordOf(ctx, r.id, v.id) };
+      if (!a.video) return { board: r.id, name: r.name, videos: (await listTakes(db, uid, r.id)).map(summary) };
+      const v = await findTake(db, uid, r.id, a.video);
+      return { board: r.id, video: v, record: recordOf(ctx, r.id, v.id) };
     } },
-  { name: 'edit_video', description: 'Change a video: its look (title, style, format, voice, captions, hand) and/or its scenes (pass scenes to replace them all, or scene with an index to replace one).',
+  { name: 'edit_video', description: 'Change a take: its look (title, style, format, voice, captions, hand) and/or its scenes (pass scenes to replace them all, or scene with an index to replace one).',
     input_schema: { type: 'object', properties: { board: { type: 'string' }, video: { type: 'string', description: 'Video id' }, ...LOOK_PROPS,
       timeline: { type: 'array', items: EVENT_SCHEMA, description: 'Replace the whole timeline' }, duration: { type: 'number' }, ...AUDIO_PROPS,
       remove_audio: { type: 'boolean' }, audio_offset: { type: 'number', description: 'Seconds to shift the audio against the actions (+ starts the audio later in the file)' },
@@ -215,9 +225,7 @@ export const VIDEO_TOOLS = [
       const { db, uid } = ctx;
       const r = await findBoard(db, uid, a.board);
       const d = parse(r.data);
-      const i = (d.videos || []).findIndex((x) => x.id === a.video);
-      if (i < 0) throw new HttpError(400, `No video "${a.video}" on this board`);
-      const cur = d.videos[i];
+      const cur = await findTake(db, uid, r.id, a.video);
       const scenes = Array.isArray(a.scenes) ? a.scenes : cur.scenes.slice();
       if (a.scene && Number.isInteger(a.scene.index)) {
         const k = Math.max(0, Math.min(scenes.length, a.scene.index));
@@ -230,32 +238,27 @@ export const VIDEO_TOOLS = [
       const audio = await storeAudio(db, uid, r.id, a);
       if (audio) v.audio = audio;
       const unknown = resolveTargets(v, {}, new Set(d.items.map((x) => x.id)));
-      d.videos[i] = v;
-      await saveBoard(db, uid, r.id, { data: d });
+      await saveTake(db, uid, r.id, v);
       const warnings = [...(unknown.length ? [`Not on the board (skipped): ${unknown.slice(0, 20).join(', ')}`] : []), ...cameraChecks(v, d)];
-      return { board: r.id, video: summary(v), watch: watchUrl(r.id, v.id), record: recordOf(ctx, r.id, v.id), ...(warnings.length ? { warnings } : {}) };
+      return { board: r.id, video: summary(v), record: recordOf(ctx, r.id, v.id), ...(warnings.length ? { warnings } : {}) };
     } },
   { name: 'record_link', description: 'Get a fresh studio link to RECORD a video into an MP4 (FlowMap is the stage; you finish the edit in Remotion, HyperFrames or any editor). Returns record_url (opens only this video, no login, expires in 6 hours), the recorder script and the exact command. The recorder captures frame by frame, so motion is smooth and every action lands on its second; it also writes a cues file with the second of every action.',
-    input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Video id or title (default: the newest video)' } }, required: ['board'] },
+    input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Take id or title (default: the newest take)' } }, required: ['board'] },
     run: async (ctx, a) => {
       const r = await findBoard(ctx.db, ctx.uid, a.board);
-      const vids = parse(r.data).videos || [];
-      const v = a.video ? vids.find((x) => x.id === a.video) || vids.find((x) => x.title.toLowerCase() === String(a.video).toLowerCase()) : vids[vids.length - 1];
-      if (!v) throw new HttpError(400, `No video${a.video ? ` "${a.video}"` : ''} on this board. Videos: ${vids.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
+      const v = await findTake(ctx.db, ctx.uid, r.id, a.video, { newest: true });
+      await saveTake(ctx.db, ctx.uid, r.id, v); // a day longer
       const rec = recordOf(ctx, r.id, v.id);
       if (!rec) throw new HttpError(400, 'Recording links are only for agents connected over MCP');
       return { board: r.id, video: summary(v), ...rec };
     } },
-  { name: 'delete_video', description: 'Delete a video from a board (the board itself stays).',
+  { name: 'delete_video', description: 'Throw away a take (the board and its items stay). Takes also disappear by themselves after a day.',
     input_schema: { type: 'object', properties: { board: { type: 'string' }, video: { type: 'string' } }, required: ['board', 'video'] },
     run: async ({ db, uid }, a) => {
       const r = await findBoard(db, uid, a.board);
-      const d = parse(r.data);
-      const before = (d.videos || []).length;
-      d.videos = (d.videos || []).filter((x) => x.id !== a.video);
-      if (d.videos.length === before) throw new HttpError(400, `No video "${a.video}" on this board`);
-      await saveBoard(db, uid, r.id, { data: d });
-      return { board: r.id, deleted: a.video, left: d.videos.length };
+      const v = await findTake(db, uid, r.id, a.video);
+      await db.run('DELETE FROM video_takes WHERE id = ? AND user_id = ?', v.id, uid);
+      return { board: r.id, deleted: v.id, left: (await listTakes(db, uid, r.id)).length };
     } },
 ];
 // a camera that shows too much at once spoils the next reveal and makes the words tiny
@@ -289,7 +292,7 @@ function pickLook(a, cur = {}) {
 export const VIDEO_HELP = `FLOWMAP VIDEO GUIDE
 
 HOW IT WORKS
-FlowMap is the stage, like a screen with a hand on it. You lay the visuals out on a board and write what happens when (make_video). Then RECORD it: record_link gives a studio link and a recorder script; run it and you get an MP4 (smooth, frame by frame, every action exactly on its second) plus a cues file with the second of every action. Finish the video in your own editor (Remotion, HyperFrames, ffmpeg): add the voice, music, cuts, captions if any. FlowMap does not need to be smart about engagement: you plan the beats, FlowMap acts them out.
+FlowMap is the stage, like a screen with a hand on it, not a place to keep or watch videos. You lay the visuals out on a board and write what happens when (make_video): that is a take, kept only a day, until you record it. Then RECORD it: record_link gives a studio link and a recorder script; run it and you get an MP4 (smooth, frame by frame, every action exactly on its second) plus a cues file with the second of every action. Finish the video in your own editor (Remotion, HyperFrames, ffmpeg): add the voice, music, cuts, captions if any. FlowMap does not need to be smart about engagement: you plan the beats, FlowMap acts them out.
 
 TWO WAYS TO WRITE A VIDEO
 1. timeline (best when you have audio or a precise plan): a list of events, each with t = the exact second it starts. FlowMap plays your audio_url (or the owner's recording) and fires each event on time. No voice and no captions are added. You decide everything.
@@ -335,7 +338,7 @@ Image items with an https url (png, jpg, gif, webp, svg) are copied onto the boa
 - A sticker stroke (strokeW 6-10, strokeC "#ffffff" on dark or "#1c1916" on light; it follows the picture's own outline) or a soft shadow ("raised") is a rare extra, only for a cut-out object that gets lost on the background. At most one or two in a whole video, never on everything.
 
 AUDIO
-audio_url (mp3/m4a/wav/ogg, up to 2.2 MB, about 2 minutes) plays with the video in FlowMap, and the recorder puts it into the MP4 (or add your audio later in your editor; the actions keep their seconds either way). The owner can also add their own voice recording to a video from the board (🎬 Video, then 🎙 Add audio). When writing a timeline for an audio, give each action the second where the matching words are spoken.
+audio_url (mp3/m4a/wav/ogg, up to 2.2 MB, about 2 minutes) plays with the video in FlowMap, and the recorder puts it into the MP4 (or add your audio later in your editor; the actions keep their seconds either way). When the owner gives you their own voice recording, pass it as audio_url (or audio_base64). When writing a timeline for an audio, give each action the second where the matching words are spoken.
 
 STYLES
 yapper: a TikTok talker pointing at a phone screen. 9:16, no captions, big finger, scroll and zoom between ideas. explainer: 16:9, points, circles, arrows. documentary: drift, titles, no hand. tutorial: numbered steps, taps and ticks. reel: 9:16 with word-by-word captions.

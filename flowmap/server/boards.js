@@ -648,9 +648,9 @@ export async function studioBoard(q, s) {
   const r = await q.get('SELECT * FROM boards WHERE id = ? AND user_id = ? AND deleted_at IS NULL', s.boardId, s.userId);
   if (!r) throw new HttpError(404, 'This board is gone');
   const data = parse(r.data);
-  const video = (data.videos || []).find((v) => v.id === s.videoId);
-  if (!video) throw new HttpError(404, 'This video is gone');
-  return { board: { id: r.id, name: r.name, icon: r.icon, version: r.version, data }, video };
+  const take = await q.get("SELECT data FROM video_takes WHERE id = ? AND user_id = ? AND board_id = ? AND expires_at > datetime('now')", s.videoId, s.userId, r.id);
+  if (!take) throw new HttpError(404, 'This take is gone (takes are kept a day, until recorded). Make it again with make_video.');
+  return { board: { id: r.id, name: r.name, icon: r.icon, version: r.version, data }, video: parse(take.data) };
 }
 export async function studioFile(q, s, fileId) {
   const f = await q.get('SELECT id, name, mime, size, data FROM board_files WHERE id = ? AND board_id = ? AND user_id = ?', Number(fileId), s.boardId, s.userId);

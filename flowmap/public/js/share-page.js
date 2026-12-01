@@ -80,9 +80,6 @@ function show(board, viewer, opts = {}) {
   host.append(root);
   const ed = createEditor(root, { board: { ...board, version: board.version || 0 }, share: { token, viewer, access: opts.access || 'tap' } });
   onBack(() => ed.back());
-  // a shared link with ?video=<id> plays that video
-  const wantVideo = new URLSearchParams(location.search).get('video');
-  if (wantVideo) setTimeout(() => ed.playVideo(wantVideo), 400);
   addEventListener('resize', () => ed.resize());
   // the owner chose to open it as a presentation
   if (opts.start === 'present') setTimeout(() => ed.present(), 600);

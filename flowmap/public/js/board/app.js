@@ -60,12 +60,12 @@ export function createBoards(host) {
   }
   async function show() {
     root.hidden = false;
-    // a watch link from an AI agent: /?board=12&video=v1 opens that board and plays the video
-    const q = new URLSearchParams(location.search), wantBoard = Number(q.get('board')), wantVideo = q.get('video');
+    // a link to a board: /?board=12 opens it
+    const q = new URLSearchParams(location.search), wantBoard = Number(q.get('board'));
     if (wantBoard) {
       history.replaceState(null, '', location.pathname);
       await load();
-      if (boards.some((b) => b.id === wantBoard)) { await openBoard(wantBoard); if (wantVideo) editor?.playVideo(wantVideo); return; }
+      if (boards.some((b) => b.id === wantBoard)) { await openBoard(wantBoard); return; }
     }
     const last = store_ls.get('flowmap.board', null);
     if (open) return;

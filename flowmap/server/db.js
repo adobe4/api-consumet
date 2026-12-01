@@ -121,6 +121,17 @@ CREATE TABLE IF NOT EXISTS board_files (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_board_files_board ON board_files(board_id);
+-- a video take: what an agent's recorder plays on a board, kept only until it is recorded (FlowMap is the
+-- stage, not a place to keep or watch videos)
+CREATE TABLE IF NOT EXISTS video_takes (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  board_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_video_takes_board ON video_takes(user_id, board_id);
 CREATE TABLE IF NOT EXISTS board_viewers (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -156,7 +167,7 @@ const ADDED = [['users', 'secrets', "TEXT NOT NULL DEFAULT ''"], ['projects', 's
   ['boards', 'share_token', 'TEXT'], ['boards', 'share_mode', "TEXT NOT NULL DEFAULT 'off'"], ['boards', 'share_pass', "TEXT NOT NULL DEFAULT ''"], ['boards', 'share_seats', 'INTEGER NOT NULL DEFAULT 0'],
   ['boards', 'pinned', 'INTEGER NOT NULL DEFAULT 0'], ['boards', 'demo', 'INTEGER NOT NULL DEFAULT 0'], ['boards', 'share_opts', "TEXT NOT NULL DEFAULT '{}'"],
   ['boards', 'deleted_at', 'TEXT']];
-const VERSION = 6;
+const VERSION = 7;
 // the example boards older accounts were given: they move into the Demo shelf (one tap moves them back)
 const DEMO_NAMES = ['Tutorial video', 'Course outline', 'Strategy map', 'Content workflow', 'Task board', '30-day plan', 'Map of my system'];
 
@@ -216,6 +227,8 @@ export async function openDb({ url, authToken, dataDir } = {}) {
       await client.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`).catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
     }
     if (v > 0 && v < 5) await db.run(`UPDATE boards SET demo = 1 WHERE name IN (${DEMO_NAMES.map(() => '?').join(',')})`, ...DEMO_NAMES);
+    // version 7: boards no longer keep videos (takes live in video_takes until they are recorded)
+    if (v < 7) await db.run("UPDATE boards SET data = json_remove(data, '$.videos') WHERE json_extract(data, '$.videos') IS NOT NULL").catch(() => {});
     await db.run("INSERT OR REPLACE INTO flowmap_meta (key, value) VALUES ('schema', ?)", String(VERSION));
   }
   if (url.startsWith('file:')) {
