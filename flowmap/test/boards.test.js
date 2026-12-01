@@ -327,3 +327,31 @@ test('agents make narrated videos over MCP: items with refs, scenes, auto cut, e
   assert.equal((await mcp('delete_video', { board: made.board, video: auto.video.id })).left, 1);
   assert.ok((await mcp('make_video', { board: 'Empty one', scenes: [] })).error, 'nothing to make a video from');
 });
+
+test('timeline videos: exact seconds, camera moves and zoom, no voice or captions, audio kept on the board', async () => {
+  const { key } = (await call('POST', '/api/agent-keys', { name: 'timeline bot' }, A)).body;
+  const mcp = async (name, args) => {
+    const r = await fetch(`${BASE}/api/mcp/${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    const j = await r.json();
+    return j.result?.isError ? { error: j.result.content[0].text } : JSON.parse(j.result.content[0].text);
+  };
+  const help = await mcp('video_help', {});
+  assert.match(help.guide, /timeline/); assert.match(help.guide, /zoom/);
+  const tinyMp3 = Buffer.from('ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000', 'latin1').toString('base64');
+  const made = await mcp('make_video', { board: 'Timeline lab', title: 'Yap', style: 'yapper',
+    items: [{ ref: 'a', type: 'text', x: 0, y: 0, w: 400, h: 120, text: 'CLAUDE' }, { ref: 'b', type: 'text', x: 600, y: 0, w: 400, h: 120, text: 'PESA' }],
+    timeline: [{ t: 0, do: 'camera', target: 'a', move: 'cut' }, { t: 1.5, do: 'camera', target: ['a', 'b'], zoom: 0.6, move: 'scroll', ms: 900 }, { t: 2.6, do: 'tap', target: 'b' }, { t: 1, do: 'show', target: 'b' }],
+    duration: 6, audio_base64: tinyMp3, audio_mime: 'audio/mpeg', audio_seconds: 6 });
+  assert.equal(made.video.mode, 'timeline'); assert.equal(made.video.events, 4); assert.equal(made.video.seconds, 6); assert.ok(made.video.audio);
+  const v = (await mcp('get_videos', { board: made.board, video: made.video.id })).video;
+  assert.deepEqual(v.timeline.map((e) => e.t), [0, 1, 1.5, 2.6], 'sorted by time');
+  assert.equal(v.timeline[2].zoom, 0.6); assert.equal(v.timeline[2].move, 'scroll'); assert.deepEqual(v.timeline[1].targets, [made.refs.b]);
+  assert.equal(v.voice.on, false); assert.equal(v.captions, 'off');
+  assert.ok(v.audio.fileId > 0);
+  const f = await call('GET', `/api/board-files/${v.audio.fileId}`, null, A);
+  assert.equal(f.body.mime, 'audio/mpeg');
+  const shifted = await mcp('edit_video', { board: made.board, video: made.video.id, audio_offset: 0.4 });
+  assert.equal((await mcp('get_videos', { board: made.board, video: made.video.id })).video.audio.offset, 0.4, shifted.video.id);
+  const gone = await mcp('edit_video', { board: made.board, video: made.video.id, remove_audio: true });
+  assert.equal(gone.video.audio, undefined);
+});

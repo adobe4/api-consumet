@@ -9,6 +9,7 @@ import { sayMs, sanitizeVideo } from '/shared/video.js';
 import { saveFile, onBack, inApp } from '../native.js';
 import { svgEl } from '../surface.js';
 import { createEditor } from './editor.js';
+import { fileUrl } from './files.js';
 
 const RATIO = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
 const easeIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -36,7 +37,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     h('button', { type: 'button', class: 'vb', title: 'From the start', onclick: () => seek(0, true) }, '⏮'), playBtn, prog, sceneLab,
     capBtn, voiceBtn, fmtBtn, recBtn,
     h('button', { type: 'button', class: 'vb', title: 'Close (Esc)', onclick: () => close() }, '✕'));
-  const head = h('div', { class: 'vp-head' }, h('b', null, `🎬 ${video.title}`), h('small', null, `${video.style} · ${video.scenes.length} scene${video.scenes.length === 1 ? '' : 's'}`));
+  const head = h('div', { class: 'vp-head' }, h('b', null, `🎬 ${video.title}`), h('small', null, `${video.style} · ${video.timeline?.length ? 'timeline' : `${video.scenes.length} scene${video.scenes.length === 1 ? '' : 's'}`}`));
   const root = h('div', { class: 'vp', role: 'dialog', 'aria-label': video.title }, head, stage, bar);
   document.body.append(root);
   document.documentElement.classList.add('vp-open');
@@ -70,6 +71,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     playBtn.textContent = p ? '▶' : '⏸';
     root.classList.toggle('is-paused', p);
     try { if (p) speechSynthesis.pause(); else speechSynthesis.resume(); } catch { /* no voice */ }
+    if (audioEl?.src && playing) { if (p) audioEl.pause(); else audioEl.play().catch(() => {}); }
   }
   const alive = (r) => r === run;
   const sleep = (ms, r) => new Promise((res) => { const end = now() + ms; const tick = () => { if (!alive(r) || now() >= end) res(); else requestAnimationFrame(tick); }; tick(); });
@@ -127,8 +129,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     const f = frameOf(cam);
     if (!f) return;
     if (instant || cam?.move === 'cut') { sf.flyTo(f, 0); }
-    else if (cam?.move === 'scroll') await scrollTo(f, r);
-    else await camTween(f, 1000, r);
+    else if (cam?.move === 'scroll') await scrollTo(f, r, cam.ms);
+    else await camTween(f, cam?.ms ?? 1000, r);
     if (!instant && cam?.move === 'drift') {
       const { W, H } = sf.size, k = f.k * 1.1, cx = (W / 2 - f.tx) / f.k, cy = (H / 2 - f.ty) / f.k;
       camTween({ k, tx: W / 2 - (cx + 20 / f.k) * k, ty: H / 2 - cy * k }, Math.max(2000, sceneMs), r); // slow push-in, not awaited
@@ -136,7 +138,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
   }
 
   // the finger presses the screen and drags it to the next thing, like scrolling a phone; a long way is a flick
-  async function scrollTo(f, r) {
+  async function scrollTo(f, r, ms) {
     const from = { ...sf.cam };
     const dx = f.tx - from.tx, dy = f.ty - from.ty, L = Math.hypot(dx, dy);
     if (L < 6 && Math.abs(f.k - from.k) < 0.01) return;
@@ -147,7 +149,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     const w0 = sf.toWorld(s0.x, s0.y);
     await handTo(w0.x, w0.y, r);
     await tween(110, (e) => { hand.scale = 1 - 0.07 * e; hand.lift = -3 * e; }, r);
-    await tween(Math.max(650, Math.min(1300, L * 0.8)), (e, raw) => {
+    await tween(ms ?? Math.max(650, Math.min(1300, L * 0.8)), (e, raw) => {
       sf.flyTo({ k: from.k + (f.k - from.k) * e, tx: from.tx + dx * e, ty: from.ty + dy * e }, 0);
       const t = Math.min(1, raw * 1.35), fe = 1 - Math.pow(1 - t, 2); // the finger leads, then lets the screen glide
       const w = sf.toWorld(s0.x + ux * drag * fe, s0.y + uy * drag * fe);
@@ -226,6 +228,13 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     fx.append(el); setTimeout(() => el.remove(), 700);
   }
   async function tap(r) { await tween(130, (e) => { hand.scale = 1 - 0.12 * e; hand.lift = -4 * e; }, r); ripple(); await tween(170, (e) => { hand.scale = 0.88 + 0.12 * e; hand.lift = -4 * (1 - e); }, r, easeOut); }
+  // after pointing, a real hand drops back a little so people can see what it pointed at
+  async function settle(r) {
+    if (hk === 'none' || !hand.shown) return;
+    const p = sf.toScreen(hand.x, hand.y), s = handPx();
+    const w = sf.toWorld(p.x + s * 0.18, p.y + s * 0.42);
+    await handTo(w.x, w.y, r, 420);
+  }
   // where to put the finger on a thing so the hand does not cover what it points at
   const touchPoint = (b) => ({ x: b.x + b.w * (b.w > 160 ? 0.3 : 0.5), y: b.y + b.h * (b.h > 120 ? 0.72 : 0.6) });
 
@@ -379,8 +388,8 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     if (st.target && !b && !['pause', 'shake', 'wave', 'hand-off', 'hand-on'].includes(st.do)) return; // not on the board
     const color = st.color || INK;
     switch (st.do) {
-      case 'point': { const p = touchPoint(b); await handTo(p.x, p.y, r, st.ms); await sleep(450, r); break; }
-      case 'tap': { const p = touchPoint(b); await handTo(p.x, p.y, r); await tap(r); await sleep(250, r); break; }
+      case 'point': { const p = touchPoint(b); await handTo(p.x, p.y, r, st.ms); await sleep(450, r); await settle(r); break; }
+      case 'tap': { const p = touchPoint(b); await handTo(p.x, p.y, r, st.ms); await tap(r); await sleep(200, r); await settle(r); break; }
       case 'circle': await stroke(circlePts(b), r, { color, ms: st.ms }); break;
       case 'underline': await stroke(underlinePts(b), r, { color, ms: st.ms }); break;
       case 'box': await stroke(boxPts(b), r, { color, ms: st.ms }); break;
@@ -430,6 +439,11 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
 
   // ---------- scenes ----------
   function paintProgress() {
+    if (video.timeline?.length) {
+      const ch = (video.timeline.filter((e) => e.do === 'camera').length ? video.timeline.filter((e) => e.do === 'camera') : [{ t: 0 }]);
+      prog.replaceChildren(...ch.map((c, i) => h('button', { type: 'button', class: `vp-seg${i < current ? ' done' : i === current ? ' now' : ''}`, title: `${Math.floor(c.t)} s`, onclick: () => seek(i, true) })));
+      return;
+    }
     prog.replaceChildren(...video.scenes.map((s, i) => h('button', { type: 'button', class: `vp-seg${i < current ? ' done' : i === current ? ' now' : ''}`, title: s.title || s.say.slice(0, 60) || `Scene ${i + 1}`, onclick: () => seek(i, true) })));
     sceneLab.textContent = current >= 0 ? `${current + 1}/${video.scenes.length}` : `${video.scenes.length} scenes`;
   }
@@ -459,12 +473,88 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     if (hk === 'pen') hand.pose = 'pen';
     camera(video.scenes[i]?.camera, run, true);
   }
+  // ---------- timeline videos: events at exact seconds, in step with an audio track ----------
+  const timed = !!video.timeline?.length;
+  const events = video.timeline || [];
+  let audioEl = null;
+  if (video.audio?.fileId) {
+    audioEl = new Audio(); audioEl.preload = 'auto';
+    fileUrl(video.audio.fileId, share).then((u) => { audioEl.src = u; }).catch(() => { audioEl = null; });
+    audioEl.addEventListener('loadedmetadata', () => { paintProgress(); startInfo(); });
+  }
+  const lastAt = events.length ? events[events.length - 1].t * 1000 + 2500 : 0;
+  const totalMs = () => (video.duration ? video.duration * 1000 : audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration * 1000 - (video.audio.offset || 0) * 1000 : lastAt);
+  let tBase = 0;
+  const tnow = () => (audioEl && audioEl.src && !audioEl.paused ? audioEl.currentTime * 1000 - (video.audio.offset || 0) * 1000 : now() - tBase);
+  const chapters = () => { const c = events.filter((e) => e.do === 'camera'); return c.length ? c : [{ t: 0 }]; };
+  function fire(e, r) {
+    if (e.do === 'camera') return camera({ target: e.targets, all: e.all, zoom: e.zoom, move: e.move, ms: e.ms }, r, false, 3000);
+    if (e.do === 'show' || e.do === 'reveal') { (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, false, E.byId(id)?.anim?.in && E.byId(id).anim.in !== 'none' ? E.byId(id).anim.in : 'pop')); return; }
+    if (e.do === 'hide') { (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, true)); return; }
+    if (e.do === 'clear') { clearInk(); return; }
+    return step(e, r);
+  }
+  function resetTimeline(T) {
+    clearInk();
+    for (const [id, p] of orig) { const it = E.byId(id); if (it && (it.x !== p.x || it.y !== p.y)) moveItem(id, p.x, p.y); }
+    const shownLater = new Set(events.filter((e) => e.do === 'show' || e.do === 'reveal').flatMap((e) => e.targets || [e.target]).filter(Boolean));
+    for (const id of new Set([...hidden, ...shownLater])) setHidden(id, false);
+    shownLater.forEach((id) => setHidden(id, true));
+    let cam = null;
+    for (const e of events) {
+      if (e.t * 1000 > T) break;
+      if (e.do === 'camera') cam = e;
+      else if (e.do === 'show' || e.do === 'reveal') (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, false));
+      else if (e.do === 'hide') (e.targets || [e.target]).filter(Boolean).forEach((id) => setHidden(id, true));
+      else if (e.do === 'clear') clearInk();
+    }
+    hand.shown = false; hand.shake = 0; hand.wave = 0; hand.scale = 1; talking = false;
+    if (hk === 'pen') hand.pose = 'pen';
+    camera(cam ? { target: cam.targets, all: cam.all, zoom: cam.zoom } : { all: true }, run, true);
+  }
+  async function playTimeline(fromMs) {
+    const r = ++run;
+    resetTimeline(fromMs - 1);
+    let idx = events.findIndex((e) => e.t * 1000 >= fromMs); if (idx < 0) idx = events.length;
+    setPaused(false); playing = true; root.classList.add('is-playing');
+    tBase = now() - fromMs;
+    if (audioEl?.src) { audioEl.currentTime = Math.max(0, fromMs / 1000 + (video.audio.offset || 0)); await audioEl.play().catch(() => {}); }
+    await new Promise((done) => {
+      const tick = () => {
+        if (!alive(r)) return done();
+        if (!paused) {
+          const T = tnow();
+          while (idx < events.length && events[idx].t * 1000 <= T) fire(events[idx++], r);
+          current = Math.max(0, chapters().filter((c) => c.t * 1000 <= T).length - 1);
+          paintClock(T);
+          if (T >= totalMs() && idx >= events.length) return done();
+        }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    if (!alive(r)) return;
+    audioEl?.pause();
+    await handOff(r);
+    playing = false; root.classList.remove('is-playing'); setPaused(true);
+    showEnd(); onEnded?.();
+  }
+  let lastSec = -1;
+  function paintClock(T) {
+    const s = Math.floor(T / 1000); if (s === lastSec) return; lastSec = s;
+    const f = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+    sceneLab.textContent = `${f(Math.max(0, s))} / ${f(totalMs() / 1000)}`;
+    prog.querySelectorAll('.vp-seg').forEach((el, i) => { el.classList.toggle('done', i < current); el.classList.toggle('now', i === current); });
+  }
+
   let onEnded = null;
   async function playFrom(i) {
+    if (timed) return playTimeline(i > 0 ? chapters()[Math.min(i, chapters().length - 1)].t * 1000 : 0);
     const r = ++run;
     try { speechSynthesis?.cancel(); } catch { /* none */ }
     reset(i);
     setPaused(false); playing = true; root.classList.add('is-playing');
+    if (audioEl?.src && i === 0) { audioEl.currentTime = Math.max(0, video.audio.offset || 0); audioEl.play().catch(() => {}); }
     for (let k = i; k < video.scenes.length; k++) { if (!alive(r)) return; await scene(k, r); }
     if (!alive(r)) return;
     await handOff(r);
@@ -472,17 +562,23 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     showEnd();
     onEnded?.();
   }
-  function seek(i, play) { endEl.hidden = true; startEl.hidden = true; if (play) playFrom(i); else { run++; reset(i); current = i; paintProgress(); } }
+  function seek(i, play) { endEl.hidden = true; startEl.hidden = true; audioEl?.pause(); if (play) playFrom(i); else { run++; if (timed) resetTimeline(0); else reset(i); current = i; paintProgress(); } }
   function toggle() {
     startEl.hidden = true;
-    if (!playing) { endEl.hidden = true; playFrom(current >= 0 && current < video.scenes.length ? current : 0); return; }
+    if (!playing) { endEl.hidden = true; playFrom(timed ? 0 : current >= 0 && current < video.scenes.length ? current : 0); return; }
     setPaused(!paused);
   }
 
   // big start button (a voice may only start after a tap) and the end card
-  const startEl = h('button', { type: 'button', class: 'vp-start', onclick: () => toggle() }, h('span', { class: 'vp-start-ic' }, '▶'), h('b', null, video.title), h('small', null, `${video.scenes.length} scenes · about ${Math.max(1, Math.round(video.scenes.reduce((t, s) => t + Math.max(sayMs(s.say, video.voice.rate), 1600) + s.hold * 1000 + s.steps.length * 700, 0) / 1000))} s`));
+  const startSmall = h('small');
+  const startEl = h('button', { type: 'button', class: 'vp-start', onclick: () => toggle() }, h('span', { class: 'vp-start-ic' }, '▶'), h('b', null, video.title), startSmall);
+  function startInfo() {
+    const secs = video.timeline?.length ? Math.round(totalMs() / 1000) : Math.max(1, Math.round(video.scenes.reduce((t, s) => t + Math.max(sayMs(s.say, video.voice.rate), 1600) + s.hold * 1000 + s.steps.length * 700, 0) / 1000));
+    startSmall.textContent = video.timeline?.length ? `${secs} s${video.audio ? ' · with its audio' : ' · silent: talk over it while you screen record'}` : `${video.scenes.length} scenes · about ${secs} s`;
+  }
   const endEl = h('div', { class: 'vp-end', hidden: true }, h('button', { type: 'button', class: 'btn primary', onclick: () => seek(0, true) }, '↺ Watch again'), h('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Close'));
   fx.append(startEl, endEl);
+  startInfo();
   const showEnd = () => { if (!recording) endEl.hidden = false; };
 
   // ---------- recording to a file ----------
@@ -512,7 +608,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
     track.addEventListener('ended', () => { if (rec.state !== 'inactive') rec.stop(); });
     recording = rec;
     root.classList.add('recording');
-    run++; reset(0); startEl.hidden = true; endEl.hidden = true;
+    run++; if (timed) resetTimeline(0); else reset(0); startEl.hidden = true; endEl.hidden = true;
     for (const n of [3, 2, 1]) { countEl.textContent = String(n); countEl.hidden = false; await new Promise((res) => setTimeout(res, 800)); }
     countEl.hidden = true;
     rec.start(500);
@@ -543,6 +639,7 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
   const offBack = onBack(() => { close(); return true; });
   function close() {
     run++;
+    audioEl?.pause();
     try { speechSynthesis?.cancel(); } catch { /* none */ }
     if (recording && recording.state !== 'inactive') recording.stop();
     document.removeEventListener('keydown', onKey, true);
@@ -556,6 +653,6 @@ export function openVideoPlayer({ board, video: rawVideo, share = null, onClose 
 
   loadVoices().then((v) => { voices = v; });
   if (hk !== 'none') preloadHands(video.hand.skin);
-  run++; reset(0); current = -1; paintProgress();
+  run++; if (timed) resetTimeline(0); else reset(0); current = -1; paintProgress();
   return { close, play: () => toggle() };
 }

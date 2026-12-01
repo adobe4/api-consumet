@@ -2373,13 +2373,29 @@ export function createEditor(host, { board, share = null, onBack, onRenamed, pla
     const { openVideoPlayer } = await import('./video.js');
     openVideoPlayer({ board: { ...board, data: structuredClone(data) }, video: v, share });
   }
+  async function videoAudio(v, btn) {
+    if (v.audio) {
+      if (!(await confirmDialog({ title: 'Remove the audio?', message: 'The video plays silently again (you can add another one).', confirm: 'Remove' }))) return;
+      data.videos = data.videos.map((x) => (x.id === v.id ? { ...x, audio: undefined } : x)); save(); videoPop(btn); return;
+    }
+    const [f] = await pickFiles('audio/*');
+    if (!f) return;
+    try {
+      notify('Uploading the audio…', 'info');
+      const out = await uploadFile(board.id, f);
+      const seconds = await new Promise((res) => { const a = new Audio(); a.preload = 'metadata'; a.onloadedmetadata = () => res(Number.isFinite(a.duration) ? Math.round(a.duration * 10) / 10 : undefined); a.onerror = () => res(undefined); a.src = URL.createObjectURL(f); });
+      data.videos = data.videos.map((x) => (x.id === v.id ? { ...x, audio: { fileId: out.id, name: f.name, offset: 0, ...(seconds ? { seconds } : {}) }, voice: { ...x.voice, on: false }, captions: x.timeline ? 'off' : x.captions } : x));
+      save(); notify('🎙 Audio added. It plays with the video and is recorded with it.', 'good'); videoPop(btn);
+    } catch (e) { notify(e.message, 'error'); }
+  }
   function videoPop(btn) {
     const vids = data.videos || [];
     const secs = (v) => Math.round(v.scenes.reduce((t, s) => t + Math.max(1.6, s.say.split(/\s+/).length / 2.6) + (s.hold || 0), 0));
     openPop({ anchor: btn, title: '🎬 Videos', width: 360, body: h('div', { class: 'vpop' },
       vids.length ? h('div', { class: 'vlist' }, vids.map((v) => h('div', { class: 'vrow' },
         h('button', { type: 'button', class: 'vplay', title: 'Play', onclick: () => playVideo(v.id) }, '▶'),
-        h('div', { class: 'vmeta' }, h('b', null, v.title), h('small', null, `${v.style} · ${v.format} · ${v.scenes.length} scenes · ~${secs(v)} s`)),
+        h('div', { class: 'vmeta' }, h('b', null, v.title), h('small', null, `${v.style} · ${v.format} · ${v.timeline ? `timeline · ${Math.round(v.duration || v.audio?.seconds || (v.timeline.at(-1).t + 2))} s` : `${v.scenes.length} scenes · ~${secs(v)} s`}${v.audio ? ' · 🎙 audio' : ''}`)),
+        readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: v.audio ? `Audio: ${v.audio.name || 'voice'}. Tap to remove it` : 'Add audio: your voice recording or an MP3 (up to 2.2 MB)', onclick: () => videoAudio(v, btn) }, v.audio ? '🔇' : '🎙'),
         readonly ? null : h('button', { type: 'button', class: 'btn icon sm ghost', title: 'Delete this video', onclick: async () => {
           if (!(await confirmDialog({ title: `Delete “${v.title}”?`, message: 'The video script is removed. The board stays as it is.', confirm: 'Delete', danger: true }))) return;
           data.videos = (data.videos || []).filter((x) => x.id !== v.id); save(); videoPop(btn);

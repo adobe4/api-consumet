@@ -4,9 +4,9 @@
 // writes and drags things around, like a screen recording of someone explaining with their hand.
 import { HttpError } from './models.js';
 import { findBoard, createBoard, saveBoard, addInto, addFile, lintBoard, itemFromSpec, ITEM_SCHEMA, CONN_SCHEMA } from './boards.js';
-import { fetchImage } from './preview.js';
+import { fetchImage, fetchAudio } from './preview.js';
 import { emptyBoard, bounds } from '../shared/board.js';
-import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, VIDEO_LIMITS } from '../shared/video.js';
+import { sanitizeVideo, resolveTargets, autoVideo, videoMs, VIDEO_FORMATS, VIDEO_STYLES, HAND_KINDS, HAND_SKINS, CAPTIONS, CAMERA_MOVES, STEP_KINDS, EVENT_KINDS, VIDEO_LIMITS } from '../shared/video.js';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard(); } };
 const APP_URL = (process.env.PUBLIC_URL || 'https://flowmap-tau.vercel.app').replace(/\/$/, '');
@@ -28,6 +28,27 @@ const STEP_SCHEMA = {
     zoom: { type: 'number', description: 'For zoom: how much closer (1.5 = 50% closer)' },
   },
   required: ['do'],
+};
+const EVENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    t: { type: 'number', description: 'Exact second the action starts (0 = the start of the video / audio)' },
+    do: { type: 'string', enum: EVENT_KINDS, description: 'Any step action (see video_help), plus camera (frame targets, zoom in or out, move: glide/cut/scroll/drift), show and hide (items appear/disappear), clear (wipe the marker ink)' },
+    target: { description: 'Item id/ref; for camera/show/hide a list of them, or "all" for the whole board' },
+    to: { description: 'For arrow and drag: an item id/ref, or {x, y}' },
+    points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+    text: { type: 'string' }, color: { type: 'string' },
+    ms: { type: 'number', description: 'How long the action takes, milliseconds (match the audio)' },
+    zoom: { type: 'number', description: 'Camera/zoom: 1 = fit the targets, 2 = twice as close, 0.5 = zoomed out to show what is around' },
+    move: { type: 'string', enum: CAMERA_MOVES },
+  },
+  required: ['t', 'do'],
+};
+const AUDIO_PROPS = {
+  audio_url: { type: 'string', description: 'https link to the voice track (mp3, m4a, wav, ogg; up to 2.2 MB, about 2 minutes). FlowMap keeps a copy and plays it with the video.' },
+  audio_base64: { type: 'string', description: 'The voice track itself, base64 (small files only, under 700 KB)' },
+  audio_mime: { type: 'string', description: 'With audio_base64, e.g. audio/mpeg' },
+  audio_seconds: { type: 'number', description: 'Length of the audio in seconds, if you know it' },
 };
 const SCENE_SCHEMA = {
   type: 'object',
@@ -59,6 +80,13 @@ async function boardFor(db, uid, ref, create = true) {
   const b = await createBoard(db, uid, { name: String(ref || 'Video').slice(0, 80), icon: '🎬' });
   return findBoard(db, uid, b.id);
 }
+// a voice track for a video: from a link or sent directly
+async function storeAudio(db, uid, boardId, a) {
+  if (!a.audio_url && !a.audio_base64) return null;
+  const got = a.audio_url ? await fetchAudio(a.audio_url) : { mime: String(a.audio_mime || 'audio/mpeg'), data: String(a.audio_base64), name: 'voice' };
+  const f = await addFile(db, uid, { boardId, name: got.name || 'voice', mime: got.mime, data: got.data });
+  return { fileId: f.id, name: f.name, offset: 0, ...(Number.isFinite(a.audio_seconds) ? { seconds: a.audio_seconds } : {}) };
+}
 // keep a copy of every linked picture on the board (logos, screenshots, GIFs), so it never breaks later, and give
 // it its real shape. A web page link becomes that page's preview picture.
 async function storeImages(db, uid, boardId, d, ids) {
@@ -73,7 +101,7 @@ async function storeImages(db, uid, boardId, d, ids) {
   }
   return notes;
 }
-const summary = (v) => ({ id: v.id, title: v.title, style: v.style, format: v.format, scenes: v.scenes.length, seconds: Math.round(videoMs(v) / 1000) });
+const summary = (v) => ({ id: v.id, title: v.title, style: v.style, format: v.format, ...(v.timeline ? { mode: 'timeline', events: v.timeline.length } : { scenes: v.scenes.length }), seconds: Math.round(videoMs(v) / 1000), ...(v.audio ? { audio: v.audio.name || 'yes' } : {}) });
 
 export const VIDEO_TOOLS = [
   { name: 'make_video', description: `Make a narrated video on a board. ${VIDEO_GUIDE} Pass items (with refs) to build the visuals in the same call, placed at "at" (default: right of what is there; item x/y relative to it). Set auto=true to get a first cut from the board's slides instead of writing scenes. Pass replace (a video id) to rewrite an existing video.`,
@@ -82,6 +110,9 @@ export const VIDEO_TOOLS = [
       connections: { type: 'array', items: CONN_SCHEMA },
       at: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, description: 'Board position for the new items. {"x":0,"y":0} makes their x/y absolute.' },
       scenes: { type: 'array', items: SCENE_SCHEMA },
+      timeline: { type: 'array', items: EVENT_SCHEMA, description: 'Instead of scenes: every action at an exact second, to match your audio or plan. FlowMap adds no voice and no captions. Read video_help first.' },
+      duration: { type: 'number', description: 'Video length in seconds (default: the audio length, or the last action + 2 s)' },
+      ...AUDIO_PROPS,
       auto: { type: 'boolean', description: 'Build scenes from the slides (frames) on the board' },
       replace: { type: 'string', description: 'Id of a video on this board to replace' } }, required: ['board'] },
     run: async ({ db, uid }, a) => {
@@ -98,7 +129,9 @@ export const VIDEO_TOOLS = [
       }
       const imgNotes = added.length ? await storeImages(db, uid, r.id, d, added) : [];
       let v;
-      if (a.auto || !Array.isArray(a.scenes) || !a.scenes.length) {
+      if (Array.isArray(a.timeline) && a.timeline.length) {
+        v = sanitizeVideo({ ...pickLook(a), timeline: a.timeline, duration: a.duration, scenes: [] });
+      } else if (a.auto || !Array.isArray(a.scenes) || !a.scenes.length) {
         v = autoVideo(d, { title: a.title, style: a.style, format: a.format });
         if (!v.scenes.length) throw new HttpError(400, 'This board has nothing to make a video from yet. Pass items and scenes, or add slides (frames) first.');
         Object.assign(v, sanitizeVideo({ ...v, ...pickLook(a), scenes: v.scenes }));
@@ -106,6 +139,8 @@ export const VIDEO_TOOLS = [
         v = sanitizeVideo({ ...pickLook(a), scenes: a.scenes });
       }
       const unknown = resolveTargets(v, refs, new Set(d.items.map((i) => i.id)));
+      const audio = await storeAudio(db, uid, r.id, a);
+      if (audio) v.audio = audio;
       const old = a.replace ? d.videos.findIndex((x) => x.id === a.replace) : -1;
       if (a.replace && old < 0) throw new HttpError(400, `No video "${a.replace}" on this board. Videos: ${d.videos.map((x) => `${x.id} ${x.title}`).join(', ') || 'none'}`);
       if (old >= 0) { v.id = a.replace; d.videos[old] = v; } else {
@@ -135,6 +170,9 @@ export const VIDEO_TOOLS = [
       await saveBoard(db, uid, r.id, { data: d });
       return { board: r.id, id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, kind: img.mime, size: img.size };
     } },
+  { name: 'video_help', description: 'The full guide to FlowMap videos: every action with its options and how long it takes, the camera, timelines with exact seconds, audio, styles and how to lay a board out for a video. Read it before planning a video.',
+    input_schema: { type: 'object', properties: {} },
+    run: async () => ({ guide: VIDEO_HELP }) },
   { name: 'get_videos', description: 'List the videos on a board, or read one video\'s full script (pass video).',
     input_schema: { type: 'object', properties: { board: { type: 'string', description: 'Board id or name' }, video: { type: 'string', description: 'Video id or title' } }, required: ['board'] },
     run: async ({ db, uid }, a) => {
@@ -147,6 +185,8 @@ export const VIDEO_TOOLS = [
     } },
   { name: 'edit_video', description: 'Change a video: its look (title, style, format, voice, captions, hand) and/or its scenes (pass scenes to replace them all, or scene with an index to replace one).',
     input_schema: { type: 'object', properties: { board: { type: 'string' }, video: { type: 'string', description: 'Video id' }, ...LOOK_PROPS,
+      timeline: { type: 'array', items: EVENT_SCHEMA, description: 'Replace the whole timeline' }, duration: { type: 'number' }, ...AUDIO_PROPS,
+      remove_audio: { type: 'boolean' }, audio_offset: { type: 'number', description: 'Seconds to shift the audio against the actions (+ starts the audio later in the file)' },
       scenes: { type: 'array', items: SCENE_SCHEMA }, scene: { ...SCENE_SCHEMA, properties: { ...SCENE_SCHEMA.properties, index: { type: 'number', description: '0-based scene to replace; equal to the scene count adds one at the end' } } } }, required: ['board', 'video'] },
     run: async ({ db, uid }, a) => {
       const r = await findBoard(db, uid, a.board);
@@ -160,7 +200,11 @@ export const VIDEO_TOOLS = [
         const { index, ...sc } = a.scene;
         scenes[k] = sc;
       }
-      const v = sanitizeVideo({ ...cur, ...pickLook(a, cur), scenes, id: cur.id, updatedAt: new Date().toISOString() });
+      const v = sanitizeVideo({ ...cur, ...pickLook(a, cur), scenes, id: cur.id, updatedAt: new Date().toISOString(),
+        ...(Array.isArray(a.timeline) ? { timeline: a.timeline } : {}), ...(Number.isFinite(a.duration) ? { duration: a.duration } : {}),
+        ...(a.remove_audio ? { audio: null } : cur.audio && Number.isFinite(a.audio_offset) ? { audio: { ...cur.audio, offset: a.audio_offset } } : {}) });
+      const audio = await storeAudio(db, uid, r.id, a);
+      if (audio) v.audio = audio;
       const unknown = resolveTargets(v, {}, new Set(d.items.map((x) => x.id)));
       d.videos[i] = v;
       await saveBoard(db, uid, r.id, { data: d });
@@ -185,3 +229,45 @@ function pickLook(a, cur = {}) {
   for (const k of ['voice', 'hand']) if (a[k] && typeof a[k] === 'object') o[k] = { ...(cur[k] || {}), ...a[k] };
   return o;
 }
+
+// everything an agent needs to plan a video to the second
+export const VIDEO_HELP = `FLOWMAP VIDEO GUIDE
+
+TWO WAYS TO WRITE A VIDEO
+1. timeline (best when you have audio or a precise plan): a list of events, each with t = the exact second it starts. FlowMap plays your audio_url (or the owner's recording) and fires each event on time. No voice and no captions are added. You decide everything.
+2. scenes (quick): each scene has say (FlowMap reads it with the device voice), camera, show, steps. Timing follows the voice.
+
+THE CANVAS
+The board is an endless canvas. The video frame (9:16, 16:9 or 1:1) is a camera looking at part of it. Lay things out anywhere: in a row to reveal left to right, in a column to scroll down, spread out to zoom out and show the big picture, or small and hidden in a corner to zoom into later. The camera can go any direction and zoom in or out at any time.
+
+CAMERA (timeline: {t, do:"camera", target:[ids] or "all", zoom, move, ms})
+- target: the items to frame (the camera fits them in the frame). "all" = the whole board.
+- zoom: 1 = fit; 1.5 = closer; 0.5 = further out (shows what is around, good for reveals).
+- move: glide (smooth, default 1.0 s), cut (instant), scroll (the hand drags the screen there, 0.65-1.3 s, best for yapper), drift (slow documentary push-in).
+- ms: exact duration of the move.
+
+HAND ACTIONS (timeline: {t, do, target, ...}; default durations in brackets; ms overrides)
+- point (hand moves there ~0.4-1.1 s by distance, then holds 0.45 s)
+- tap (move + 0.3 s tap with a ripple)
+- circle (marker circle around it ~0.8-1.8 s), underline (~0.6-1 s), box (~1.2 s), check (green tick 0.5 s), cross (~1 s)
+- arrow (from target to "to", ~1.2 s plus head)
+- draw (points, fractions 0-1 of the target box, or board coordinates without a target)
+- write (handwrites text under the target, ~0.09 s per letter + 0.6 s)
+- drag (grabs the target and moves it to "to": an item or {x,y}, ~1.4 s)
+- scroll (drags the screen to the target)
+- shake (emphasis shake ~1.2 s), wave (~1.7 s)
+- highlight (target glows 1.5 s), zoom (camera to target, zoom factor)
+- show / hide / reveal (items pop in or vanish; items that show later start hidden), clear (wipe the ink), pause, hand-off, hand-on
+The hand uses a pencil while drawing or writing and a fist while dragging. Start an action a little before the word it matches (about 0.3 s), because the hand has to travel. Do not start two hand actions at the same time.
+
+PICTURES
+Image items with an https url (png, jpg, gif, webp, svg) are copied onto the board with their real shape. A website link gives its preview picture. Use real logos (with the brand name in them), screenshots, product photos, banknotes and GIFs instead of emojis. add_image adds one picture to any board.
+
+AUDIO
+audio_url (mp3/m4a/wav/ogg, up to 2.2 MB, about 2 minutes) plays with the video and is recorded with it. The owner can also add their own voice recording to a video from the board (🎬 Video, then 🎙 Add audio). When writing a timeline for an audio, give each action the second where the matching words are spoken.
+
+STYLES
+yapper: a TikTok talker pointing at a phone screen. 9:16, no captions, big finger, scroll and zoom between ideas. explainer: 16:9, points, circles, arrows. documentary: drift, titles, no hand. tutorial: numbered steps, taps and ticks. reel: 9:16 with word-by-word captions.
+
+LOOKING GOOD
+One idea per screen. A big picture or logo plus 2-5 huge words (size 70-140, bold, display or round font). No sentences on screen, people do not pause to read. Warm colours. Leave space around each idea so the camera can frame it alone.`;

@@ -220,3 +220,21 @@ export function imageSize(buf, mime) {
   } catch { /* unknown size */ }
   return {};
 }
+
+// a voice track for a video (an MP3 an agent made, or a recording), from a public link
+const AUDIO_MIMES = /^audio\/(mpeg|mp3|mp4|x-m4a|aac|ogg|wav|x-wav|webm)$/;
+export async function fetchAudio(raw, { fetchImpl = fetch, lookup, max = 2_200_000 } = {}) {
+  let u = await safeUrl(raw, lookup);
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetchImpl(u.toString(), { redirect: 'manual', headers: { 'User-Agent': UA, Accept: 'audio/*' }, signal: AbortSignal.timeout(20000) });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { u = await safeUrl(new URL(r.headers.get('location'), u).toString(), lookup); continue; }
+    if (!r.ok) throw new HttpError(400, `The audio could not be downloaded (HTTP ${r.status})`);
+    let mime = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (mime === 'application/octet-stream' && /\.mp3$/i.test(u.pathname)) mime = 'audio/mpeg';
+    if (!AUDIO_MIMES.test(mime)) throw new HttpError(400, `That link is not audio (${mime || 'unknown type'})`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > max) throw new HttpError(413, 'That audio is larger than 2.2 MB (about two minutes of MP3).');
+    return { mime, data: buf.toString('base64'), name: decodeURIComponent(u.pathname.split('/').pop() || 'audio').slice(0, 100), size: buf.length };
+  }
+  throw new HttpError(400, 'Too many redirects');
+}

@@ -10,7 +10,8 @@ const HIDE_COVERS = ['blur', 'frost', 'solid', 'curtain'];
 
 const MAX_BOARDS = 200;
 const MAX_FILE = 1_600_000; // decoded bytes
-const FILE_MIMES = /^(image\/(png|jpe?g|gif|webp|svg\+xml)|text\/[a-z.+-]+|application\/(json|pdf|x-subrip|markdown))$/;
+const FILE_MIMES = /^(image\/(png|jpe?g|gif|webp|svg\+xml)|audio\/(mpeg|mp3|mp4|x-m4a|aac|ogg|wav|x-wav|webm)|text\/[a-z.+-]+|application\/(json|pdf|x-subrip|markdown))$/;
+export const MAX_AUDIO = 2_200_000; // a voice track for a video: about two minutes of MP3
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return emptyBoard(); } };
 // a tiny picture of the board for its tile: up to 60 boxes, scaled into 0..1000
@@ -150,7 +151,7 @@ export async function addFile(q, uid, { boardId, name, mime, data }) {
   const b64 = String(data || '').replace(/^data:[^,]*,/, '');
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) throw new HttpError(400, 'File data must be base64');
   const size = Math.floor((b64.length * 3) / 4);
-  if (size > MAX_FILE) throw new HttpError(413, 'That file is larger than 1.5 MB. Use a smaller image, or a link.');
+  if (mime.startsWith('audio/') ? size > MAX_AUDIO : size > MAX_FILE) throw new HttpError(413, mime.startsWith('audio/') ? 'That audio is larger than 2.2 MB (about two minutes of MP3). Use a shorter or smaller file.' : 'That file is larger than 1.5 MB. Use a smaller image, or a link.');
   const id = (await q.run('INSERT INTO board_files (user_id, board_id, name, mime, size, data) VALUES (?, ?, ?, ?, ?, ?)', uid, b.id, String(name || 'file').slice(0, 120), mime, size, b64)).lastInsertRowid;
   return { id, name: String(name || 'file').slice(0, 120), mime, size };
 }

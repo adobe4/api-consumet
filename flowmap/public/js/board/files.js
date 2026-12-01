@@ -45,7 +45,8 @@ export async function uploadFile(boardId, file) {
   let f = file;
   if (f.type.startsWith('image/')) f = await shrinkImage(f);
   const mime = f.type || (/\.(md|txt|csv|srt|json)$/i.test(f.name) ? 'text/plain' : '');
-  if (f.size > 1_550_000) throw new Error(`${file.name} is larger than 1.5 MB. Use a smaller file, or a link.`);
+  const audio = f.type.startsWith('audio/');
+  if (f.size > (audio ? 2_200_000 : 1_550_000)) throw new Error(audio ? `${file.name} is larger than 2.2 MB (about two minutes of MP3). Use a shorter file.` : `${file.name} is larger than 1.5 MB. Use a smaller file, or a link.`);
   const out = await api('POST', `/api/boards/${boardId}/files`, { name: f.name, mime, data: await toBase64(f) });
   blobCache.set(String(out.id), Promise.resolve(URL.createObjectURL(f)));
   return out;

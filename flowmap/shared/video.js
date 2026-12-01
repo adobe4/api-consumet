@@ -11,9 +11,11 @@ export const HAND_SKINS = ['light', 'medium', 'tan', 'brown', 'dark'];
 export const CAPTIONS = ['off', 'line', 'words'];
 export const CAMERA_MOVES = ['glide', 'cut', 'drift', 'scroll'];
 // what the hand (or the video) can do inside a scene
-export const STEP_KINDS = ['scroll', 'point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
+export const STEP_KINDS = ['scroll', 'clear', 'point', 'tap', 'circle', 'underline', 'box', 'arrow', 'check', 'cross', 'draw', 'write', 'drag', 'shake', 'wave',
   'highlight', 'zoom', 'reveal', 'hide', 'pause', 'hand-off', 'hand-on'];
-export const VIDEO_LIMITS = { videos: 20, scenes: 80, steps: 30, say: 1500, size: 250_000 };
+// a timeline video: events at exact seconds (for an agent's own audio or the owner's voice recording)
+export const EVENT_KINDS = [...STEP_KINDS, 'camera', 'show'];
+export const VIDEO_LIMITS = { videos: 20, scenes: 80, steps: 30, say: 1500, events: 500, size: 250_000 };
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -46,6 +48,23 @@ function cleanStep(raw) {
   const t = str(s.text, 200).trim(); if (t) out.text = t;
   return out;
 }
+function cleanEvent(raw) {
+  const e = obj(raw);
+  const kind = pick(e.do, EVENT_KINDS, null);
+  if (!kind || !Number.isFinite(e.t)) return null;
+  const out = cleanStep({ ...e, do: STEP_KINDS.includes(kind) ? kind : 'point' }) || { do: kind };
+  out.do = kind;
+  out.t = num(e.t, 0, 0, 900);
+  delete out.at;
+  if (kind === 'camera' || kind === 'show' || kind === 'hide' || kind === 'reveal') {
+    const list = ids(e.targets ?? e.target, 200);
+    if (list.length) out.targets = list;
+    if (e.target === 'all' || e.target === 'board') out.all = true;
+    delete out.target;
+    if (kind === 'camera') out.move = pick(e.move, CAMERA_MOVES, 'glide');
+  }
+  return out;
+}
 function cleanScene(raw, i) {
   const s = obj(raw);
   const cam = obj(s.camera);
@@ -73,17 +92,24 @@ export function sanitizeVideo(raw) {
   const voice = obj(v.voice), hand = obj(v.hand);
   const style = pick(v.style, VIDEO_STYLES, 'explainer');
   const tall = style === 'reel' || style === 'yapper';
+  const timeline = (Array.isArray(v.timeline) ? v.timeline : []).slice(0, VIDEO_LIMITS.events).map(cleanEvent).filter(Boolean).sort((a, b) => a.t - b.t);
+  const timed = timeline.length > 0;
+  const au = obj(v.audio);
+  const audio = Number.isInteger(au.fileId) && au.fileId > 0 ? { fileId: au.fileId, name: str(au.name, 100), ...(Number.isFinite(au.seconds) ? { seconds: num(au.seconds, 0, 0, 900) } : {}), offset: num(au.offset, 0, -60, 60) } : null;
   const format = pick(v.format, VIDEO_FORMATS, tall ? '9:16' : '16:9');
   return {
     id: idOk(v.id) ? v.id : videoId(),
     title: str(v.title, 120).trim() || 'Untitled video',
     style, format,
-    voice: { on: voice.on !== false, lang: str(voice.lang, 16).trim() || 'en', rate: num(voice.rate, 1, 0.5, 2), pitch: num(voice.pitch, 1, 0.5, 2), name: str(voice.name, 80) },
-    captions: pick(v.captions, CAPTIONS, style === 'reel' ? 'words' : style === 'yapper' ? 'off' : 'line'),
+    voice: { on: timed || audio ? voice.on === true : voice.on !== false, lang: str(voice.lang, 16).trim() || 'en', rate: num(voice.rate, 1, 0.5, 2), pitch: num(voice.pitch, 1, 0.5, 2), name: str(voice.name, 80) },
+    captions: pick(v.captions, CAPTIONS, timed || audio || style === 'yapper' ? 'off' : style === 'reel' ? 'words' : 'line'),
     hand: { kind: pick(hand.kind, HAND_KINDS, style === 'documentary' ? 'none' : 'hand'), skin: pick(hand.skin, HAND_SKINS, 'brown'), size: num(hand.size, style === 'yapper' ? 240 : 190, 60, 400), side: hand.side === 'left' ? 'left' : 'right' },
     // a camera move left open: yapper videos scroll the screen, documentaries drift, the rest glide
     scenes: (Array.isArray(v.scenes) ? v.scenes : []).slice(0, VIDEO_LIMITS.scenes).map(cleanScene)
       .map((sc) => (sc.camera.move ? sc : { ...sc, camera: { ...sc.camera, move: style === 'yapper' ? 'scroll' : style === 'documentary' ? 'drift' : 'glide' } })),
+    ...(timed ? { timeline } : {}),
+    ...(Number.isFinite(v.duration) ? { duration: num(v.duration, 0, 1, 900) } : {}),
+    ...(audio ? { audio } : {}),
     updatedAt: str(v.updatedAt, 30) || new Date().toISOString(),
   };
 }
@@ -103,6 +129,7 @@ export function sanitizeVideos(list) {
 // every item id a script points at, to warn about ones that are not on the board
 export function videoTargets(v) {
   const t = new Set();
+  for (const e of v.timeline || []) { (e.targets || []).forEach((id) => t.add(id)); if (e.target) t.add(e.target); if (typeof e.to === 'string') t.add(e.to); }
   for (const s of v.scenes || []) {
     (s.camera?.target || []).forEach((id) => t.add(id));
     s.show.forEach((id) => t.add(id)); s.hide.forEach((id) => t.add(id));
@@ -113,6 +140,7 @@ export function videoTargets(v) {
 // swap names an AI used (refs) for real item ids, and report what is still unknown
 export function resolveTargets(v, refs, known) {
   const map = (id) => refs[id] || id;
+  for (const e of v.timeline || []) { if (e.targets) e.targets = e.targets.map(map); if (e.target) e.target = map(e.target); if (typeof e.to === 'string') e.to = map(e.to); }
   for (const s of v.scenes) {
     if (s.camera.target) s.camera.target = s.camera.target.map(map);
     s.show = s.show.map(map); s.hide = s.hide.map(map);
@@ -123,7 +151,8 @@ export function resolveTargets(v, refs, known) {
 
 // roughly how long a line takes to say (the player waits for the real voice when there is one)
 export const sayMs = (text, rate = 1) => (text ? Math.max(1200, (text.trim().split(/\s+/).length / 2.6) * 1000 / rate + 300) : 0);
-export const videoMs = (v) => (v.scenes || []).reduce((t, s) => t + Math.max(sayMs(s.say, v.voice?.rate), 1800 + s.steps.length * 900) + s.hold * 1000, 0);
+export const videoMs = (v) => (v.timeline?.length ? (v.duration || v.audio?.seconds || (v.timeline[v.timeline.length - 1].t + 2)) * 1000 : sceneMs(v));
+const sceneMs = (v) => (v.scenes || []).reduce((t, s) => t + Math.max(sayMs(s.say, v.voice?.rate), 1800 + s.steps.length * 900) + s.hold * 1000, 0);
 
 // A first cut made from the board alone: one scene per slide (frame) in order, the camera on the slide, the
 // speaker notes (or the slide's words) as the voiceover, and the hand pointing at and circling what is on it.
